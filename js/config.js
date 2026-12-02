@@ -23,5 +23,5 @@ export const CONFIG = {
 
   // Uso privado: código interno de TU cuenta de Microsoft (no es el correo ni una contraseña).
   // Si está puesto, la app rechaza cualquier otra cuenta. Lo encuentras en la app: Ajustes → Uso privado.
-  CUENTA_ID: '',
+  CUENTA_ID: 'd503d6e7901aca26',
 };
