@@ -1,11 +1,12 @@
 // Service worker: guarda una copia de la APP (no de los datos) para que abra sin cobertura.
 // Con conexión siempre usa la versión más nueva publicada; sin conexión, la copia guardada.
-const VERSION = 'app-v1.2.0';
+const VERSION = 'app-v1.3.0';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest', 'css/estilo.css',
   'js/app.js', 'js/config.js', 'js/almacen.js', 'js/auth.js', 'js/graph.js',
   'js/logica.js', 'js/operaciones.js', 'js/bloqueo.js', 'js/vistas.js', 'js/campos.js',
   'icons/icono.svg', 'icons/icono-192.png', 'icons/icono-512.png',
+  'icons/atajo-nota.png', 'icons/atajo-entrada.png', 'icons/atajo-inicio.png', 'icons/atajo-fin.png',
 ];
 
 self.addEventListener('install', (e) => {

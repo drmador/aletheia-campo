@@ -48,6 +48,8 @@ export const kv = {
 export const cache = {
   get: (k) => tx('cache', 'readonly', (s) => s.get(k)),
   set: (k, v) => tx('cache', 'readwrite', (s) => s.put(v, k)),
+  del: (k) => tx('cache', 'readwrite', (s) => s.delete(k)),
+  claves: () => tx('cache', 'readonly', (s) => s.getAllKeys()),
 };
 
 export const pendientes = {

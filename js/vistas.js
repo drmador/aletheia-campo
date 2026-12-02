@@ -5,7 +5,7 @@
 //  Todo el texto de la ficha se pinta como texto, nunca como HTML.
 // ============================================================
 import { CAMPOS } from './campos.js';
-import { etiquetaCampo, enlaceMaps } from './logica.js';
+import { etiquetaCampo, enlaceMaps, enlaceRuta } from './logica.js';
 
 /** h('div', {class:'x', onclick: fn}, 'texto', otroNodo) */
 export function h(tag, props = {}, ...hijos) {
@@ -63,6 +63,10 @@ function consultaMapa(def, valores, valor) {
 }
 export const linkMapa = (consulta, txt = '📍 Mapa') =>
   h('a', { href: enlaceMaps(consulta), target: '_blank', rel: 'noopener noreferrer', class: 'mapa' }, txt);
+/** «📍 Mapa» y «🧭 Cómo llegar» para una dirección */
+export const linkRuta = (consulta) =>
+  h('a', { href: enlaceRuta(consulta), target: '_blank', rel: 'noopener noreferrer', class: 'mapa ruta' }, '🧭 Cómo llegar');
+export const linksLugar = (consulta) => h('span', { class: 'enlaces-lugar' }, linkMapa(consulta), ' ', linkRuta(consulta));
 export const lugarConMapa = (lugar) => (lugar ? h('span', {}, lugar, ' ', linkMapa(consultaMapa({}, {}, lugar))) : null);
 
 function valorBonito(etq, v) {
@@ -129,7 +133,7 @@ export function vistaDatos(valores, pintarFotos, abrirPdf) {
         const de = textoPersona(valores[c.etiqueta + '_DE']);
         const extra = [texto(valores[c.etiqueta + '_TIPO']), de ? 'De: ' + de : ''].filter(Boolean).join(' · ');
         const notas = texto(valores[c.etiqueta + '_NOTAS']);
-        filas.push(fila(c.texto, texto(v), segunda ? h('div', { class: 'sub' }, segunda) : null, linkMapa(consultaMapa(c, valores, v)),
+        filas.push(fila(c.texto, texto(v), segunda ? h('div', { class: 'sub' }, segunda) : null, linksLugar(consultaMapa(c, valores, v)),
           extra ? h('div', { class: 'sub' }, extra) : null, notas ? h('div', { class: 'sub' }, notas) : null));
         continue;
       }
@@ -184,8 +188,10 @@ function tarjetaIdentificacion(v, pintarFotos) {
   const domTxt = dom ? [texto(v[`DIRECCION_${dom}`]), texto(v[`POBLACION_${dom}`])].filter(Boolean).join(', ') : '';
   const mats = (Array.isArray(v.DETALLE_VEHICULOS) ? v.DETALLE_VEHICULOS : []).filter((x) => texto(x?.MATRICULA));
   const trabajos = (Array.isArray(v.OTROS_TRABAJOS) ? v.OTROS_TRABAJOS : []).filter((x) => x && (texto(x.EMPRESA) || texto(x.HORARIO)))
-    .map((x) => [texto(x.EMPRESA), texto(x.CARGO), texto(x.HORARIO)].filter(Boolean).join(' · '));
-  if (!trabajos.length && texto(v.TRABAJO_EMPRESA)) trabajos.push(texto(v.TRABAJO_EMPRESA));
+    .map((x) => h('div', {}, [texto(x.EMPRESA), texto(x.CARGO), texto(x.HORARIO)].filter(Boolean).join(' · '),
+      texto(x.DIRECCION) ? h('span', {}, ' ', linkRuta(consultaMapa({}, {}, x.DIRECCION))) : null));
+  if (!trabajos.length && texto(v.TRABAJO_EMPRESA)) trabajos.push(h('div', {}, texto(v.TRABAJO_EMPRESA),
+    texto(v.TRABAJO_DIRECCION) ? h('span', {}, ' ', linkRuta(consultaMapa({}, {}, v.TRABAJO_DIRECCION))) : null));
   if (!nombre && !texto(v.FOTO_INVESTIGADO) && !fisico.length && !domTxt && !mats.length) return null;
   return h('section', { class: 'tarjeta identificacion' },
     h('h3', {}, 'Identificación'),
@@ -195,10 +201,10 @@ function tarjetaIdentificacion(v, pintarFotos) {
         nombre ? h('div', { class: 'ident-nombre' }, nombre) : null,
         edad ? h('div', {}, edad) : null,
         fisico.length ? h('div', { class: 'sub' }, fisico.join(' · ')) : null)),
-    domTxt ? h('div', { class: 'ident-linea' }, '🏠 ', domTxt, ' ', linkMapa(consultaMapa(def, v, v[`DIRECCION_${dom}`]))) : null,
+    domTxt ? h('div', { class: 'ident-linea' }, '🏠 ', domTxt, ' ', linksLugar(consultaMapa(def, v, v[`DIRECCION_${dom}`]))) : null,
     mats.length ? h('div', { class: 'ident-linea' }, '🚗 ', mats.map((x) => h('span', { class: 'matricula' }, texto(x.MATRICULA))), ' ',
       h('span', { class: 'sub' }, mats.map((x) => [x.MARCA, x.MODELO, x.COLOR].map(texto).filter(Boolean).join(' ')).join(' · '))) : null,
-    trabajos.length ? h('div', { class: 'ident-linea' }, '💼 ', trabajos.join(' | ')) : null);
+    trabajos.length ? h('div', { class: 'ident-linea ident-trabajos' }, h('span', {}, '💼'), h('div', {}, trabajos)) : null);
 }
 
 /** Título de un elemento de una lista: nombre y apellidos, empresa, marca y modelo… */
@@ -219,7 +225,7 @@ function subtarjeta(x, def, ctx) {
 
 const ES_LUGAR = /DIRECCI|DOMICILIO|UBICACI|LUGAR/;
 const valorConMapa = (k, v) => (ES_LUGAR.test(String(k).toUpperCase()) && !/_(TIPO|DE|NOTAS)$/i.test(String(k)) && texto(v).length > 3 && !/^[a-z]:\\/i.test(texto(v))
-  ? h('span', {}, texto(v), ' ', linkMapa(consultaMapa({}, {}, v))) : valorBonito(k, v));
+  ? h('span', {}, texto(v), ' ', linksLugar(consultaMapa({}, {}, v))) : valorBonito(k, v));
 
 // ---------------------------------------------------------------- listas (vehículos, fincas)
 function filasLista(item, def, ocultar = [], ctx = {}) {
@@ -238,7 +244,7 @@ function filasLista(item, def, ocultar = [], ctx = {}) {
     usadas.add(k);
     const v = item[k];
     if (vacio(v)) continue;
-    out.push(fila(c.texto, c.enlace_mapa ? h('span', {}, texto(v), ' ', linkMapa(consultaMapa({}, {}, v))) : valorBonito(k, v)));
+    out.push(fila(c.texto, c.enlace_mapa ? h('span', {}, texto(v), ' ', linksLugar(consultaMapa({}, {}, v))) : valorBonito(k, v)));
   }
   for (const [k, v] of Object.entries(item)) if (!usadas.has(k) && !k.includes('__') && !vacio(v) && typeof v !== 'object' && !/\.pdf$/i.test(String(v))) out.push(fila(etiquetaCampo(k), valorConMapa(k, v)));
   return out;

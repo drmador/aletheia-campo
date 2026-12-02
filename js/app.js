@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa } from './vistas.js';
 
-const VERSION_APP = '1.17.2';
+const VERSION_APP = '1.19.1';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -53,7 +53,31 @@ function pantalla(titulo, { atras = false, acciones = [] } = {}, ...contenido) {
       h('button', { class: 'boton-noche', 'aria-label': noche ? 'Quitar modo noche' : 'Modo noche', onclick: cambiarNoche }, noche ? '☀' : '🌙')),
     main);
   window.scrollTo(0, 0);
+  ponerAvisoVersion();
   return main;
+}
+
+// ---------------------------------------------------------------- aviso de versión nueva
+// version.json (en GitHub) dice cuál es la última versión publicada. Si es más nueva que la que está abierta,
+// se avisa en la lista, el expediente y los ajustes; nunca a mitad de una entrada, una nota de voz o un vídeo.
+let versionNueva = null, ultimaComprobacionVersion = 0;
+const VISTAS_CON_AVISO = ['directorio', 'expediente', 'ajustes', undefined];
+function ponerAvisoVersion() {
+  document.querySelector('.aviso-version')?.remove();
+  if (!versionNueva || !VISTAS_CON_AVISO.includes(estadoActual?.vista)) return;
+  app.querySelector('main')?.prepend(h('div', { class: 'aviso-version' },
+    h('span', {}, `Hay una versión nueva (${versionNueva}).`),
+    h('button', { class: 'boton', type: 'button', onclick: () => location.reload() }, 'Actualizar')));
+}
+async function comprobarVersion(forzar = false) {
+  if (!enLinea() || (!forzar && Date.now() - ultimaComprobacionVersion < 15 * 60000)) return;
+  ultimaComprobacionVersion = Date.now();
+  try {
+    const r = await fetch('version.json', { cache: 'no-store' });
+    if (!r.ok) return;
+    const v = (await r.json())?.version;
+    if (v && L.compararVersiones(v, VERSION_APP) > 0) { versionNueva = v; ponerAvisoVersion(); }
+  } catch { /* sin conexión o sin version.json: no se avisa */ }
 }
 
 function estado(main, texto, tipo = '') {
@@ -98,12 +122,68 @@ function pedirMini(tarea) {
   })();
 }
 
-function verFoto(src, pie) {
+/**
+ * Visor a pantalla completa. Se abre al momento con la miniatura grande (si la hay) y
+ * luego pone la foto original. Pellizca para ampliar, arrastra para moverte, doble toque para 1×/2,5×.
+ */
+function verFoto(src, pie, { cargar = null } = {}) {
+  const img = h('img', { alt: pie || 'Foto', draggable: false });
+  const estadoV = h('div', { class: 'visor-estado' }, cargar ? 'Cargando la foto original…' : '');
+  const zona = h('div', { class: 'visor-zona' }, img);
+  let urlBlob = null;
+  const cerrar = () => { v.remove(); if (urlBlob) URL.revokeObjectURL(urlBlob); history.state?.visor && history.back(); };
   const v = h('div', { class: 'visor', role: 'dialog' },
-    h('button', { 'aria-label': 'Cerrar', onclick: () => v.remove() }, '✕'),
-    h('img', { src, alt: pie || 'Foto' }),
+    zona,
+    h('button', { 'aria-label': 'Cerrar', onclick: cerrar }, '✕'),
+    estadoV,
     pie ? h('div', { class: 'pie' }, pie) : null);
+  if (src) img.src = src;
   document.body.append(v);
+  // El botón «atrás» del móvil cierra el visor en vez de salir del expediente
+  history.pushState({ ...(history.state || {}), visor: true }, '');
+  const alAtras = (e) => { e.stopImmediatePropagation(); window.removeEventListener('popstate', alAtras, true); if (v.isConnected) { v.remove(); if (urlBlob) URL.revokeObjectURL(urlBlob); } };
+  window.addEventListener('popstate', alAtras, true);
+  if (cargar) cargar().then((blob) => {
+    if (!v.isConnected) return;
+    urlBlob = URL.createObjectURL(blob);
+    img.src = urlBlob; estadoV.textContent = '';
+  }).catch((e) => { estadoV.textContent = src ? '' : 'No se pudo cargar la foto: ' + (e?.message || e); });
+
+  // --- Ampliar con los dedos
+  let esc = 1, x = 0, y = 0, toques = new Map(), inicio = null, ultimoToque = 0;
+  const aplicar = () => {
+    esc = Math.min(8, Math.max(1, esc));
+    if (esc === 1) { x = 0; y = 0; }
+    const mx = (zona.clientWidth * (esc - 1)) / 2, my = (zona.clientHeight * (esc - 1)) / 2;
+    x = Math.min(mx, Math.max(-mx, x)); y = Math.min(my, Math.max(-my, y));
+    img.style.transform = `translate(${x}px, ${y}px) scale(${esc})`;
+  };
+  const datosToques = () => {
+    const p = [...toques.values()];
+    if (p.length < 2) return { cx: p[0].x, cy: p[0].y, d: 0 };
+    return { cx: (p[0].x + p[1].x) / 2, cy: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) };
+  };
+  zona.addEventListener('pointerdown', (e) => {
+    zona.setPointerCapture(e.pointerId);
+    toques.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    inicio = { ...datosToques(), esc, x, y };
+    if (toques.size === 1) {
+      const ahora = Date.now();
+      if (ahora - ultimoToque < 300) { esc = esc > 1 ? 1 : 2.5; aplicar(); }
+      ultimoToque = ahora;
+    }
+  });
+  zona.addEventListener('pointermove', (e) => {
+    if (!toques.has(e.pointerId)) return;
+    toques.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const d = datosToques();
+    if (toques.size >= 2 && inicio.d) esc = inicio.esc * d.d / inicio.d;
+    x = inicio.x + d.cx - inicio.cx; y = inicio.y + d.cy - inicio.cy;
+    aplicar();
+  });
+  const soltar = (e) => { toques.delete(e.pointerId); if (toques.size) inicio = { ...datosToques(), esc, x, y }; };
+  zona.addEventListener('pointerup', soltar); zona.addEventListener('pointercancel', soltar);
+  zona.addEventListener('wheel', (e) => { e.preventDefault(); esc *= e.deltaY < 0 ? 1.2 : 1 / 1.2; aplicar(); }, { passive: false });
 }
 
 /** Pinta una lista de fotos de la ficha [{ruta, pie}] o rutas sueltas. */
@@ -124,10 +204,16 @@ function rejillaFotos(carpeta, fotos) {
       const url = await graph.miniatura(carpeta.driveId, it.id);
       if (url) { urlsMini.set(clave, url); poner(url); } else caja.textContent = it.name;
     });
-    caja.addEventListener('click', async () => {
-      if (L.esRutaWindows(ruta) || !enLinea()) return;
-      const it = await graph.itemPorRuta(carpeta.driveId, carpeta.id, rel).catch(() => null);
-      if (it?.['@microsoft.graph.downloadUrl']) verFoto(it['@microsoft.graph.downloadUrl'], pie);
+    caja.addEventListener('click', () => {
+      if (L.esRutaWindows(ruta)) return;
+      if (!enLinea()) { if (urlsMini.has(clave)) verFoto(urlsMini.get(clave), pie); return; }
+      // Se abre ya con la miniatura grande y se descarga el original (por enlace directo o, si no lo hay, por /content)
+      verFoto(urlsMini.get(clave) || null, pie, { cargar: async () => {
+        const it = await graph.itemPorRuta(carpeta.driveId, carpeta.id, rel);
+        if (!it) throw new Error('no se encuentra en OneDrive');
+        const tipo = /\.png$/i.test(it.name) ? 'image/png' : /\.webp$/i.test(it.name) ? 'image/webp' : /\.gif$/i.test(it.name) ? 'image/gif' : 'image/jpeg';
+        return new Blob([await graph.bytes(it)], { type: tipo });
+      } });
     });
     return h('div', {}, caja, pie ? h('p', { class: 'pie-foto sub' }, pie) : null);
   }));
@@ -250,6 +336,7 @@ async function bloquear() {
 }
 
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) comprobarVersion();
   if (document.hidden) ocultaDesde = Date.now();
   else if (desbloqueada && ocultaDesde && Date.now() - ocultaDesde > CONFIG.MINUTOS_BLOQUEO * 60000) bloquear();
 });
@@ -258,6 +345,8 @@ async function trasDesbloquear() {
   desbloqueada = true;
   if (CONFIG.CUENTA_ID && enLinea() && !(await comprobarCuenta())) { desbloqueada = false; return; }
   navigator.storage?.persist?.().catch(() => {}); // que Android no borre las entradas pendientes
+  comprobarVersion(true);
+  limpiarFichasViejas().catch(() => {});
   // Notas de voz que se quedaron «en edición» (p. ej. Android cerró la app en la cámara): ya se pueden subir
   for (const p of await pendientes.todos()) if (p.esperando) await pendientes.guardar({ ...p, esperando: false });
   const raiz = await kv.get('raiz');
@@ -501,6 +590,7 @@ vistas.expediente = async ({ carpeta, pestana = 'historial' }) => {
   pintarBarra();
   const intervaloBarra = setInterval(() => { if (!document.body.contains(barraPend)) clearInterval(intervaloBarra); else pintarBarra(); }, 3000);
   let ficha = await cache.get('ficha:' + carpeta.id);
+  if (ficha) cache.set('ficha:' + carpeta.id, { ...ficha, abierta: Date.now() }).catch(() => {});
 
   const elegir = (p) => {
     pestana = p;
@@ -560,7 +650,7 @@ vistas.expediente = async ({ carpeta, pestana = 'historial' }) => {
         leida = await ops.leerFicha(carpeta.driveId, fichaId);
       }
       // En el móvil solo se guarda lo que la app enseña (sin contrato, cliente, informe…)
-      ficha = { obj: { ...leida.obj, valores: minimizar(leida.obj.valores) }, fichaId, cuando: Date.now() };
+      ficha = { obj: { ...leida.obj, valores: minimizar(leida.obj.valores) }, fichaId, cuando: Date.now(), abierta: Date.now() };
       await cache.set('ficha:' + carpeta.id, ficha);
       estado(main, '');
       pintar();
@@ -1073,6 +1163,34 @@ function grabarConMarca(carpeta) {
     marco.addEventListener('touchend', () => { pellizco = null; });
     prepararZoom();
 
+    // --- Enfoque: automático continuo (como la cámara normal) y, si tocas la imagen, enfoca en ese punto
+    const modosFoco = () => pistaVideo.getCapabilities?.().focusMode || [];
+    const prepararEnfoque = async () => {
+      if (modosFoco().includes('continuous')) await pistaVideo.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    };
+    await prepararEnfoque();
+    marco.addEventListener('click', async (e) => {
+      const modos = modosFoco();
+      if (!modos.length) return;
+      // Punto tocado, de 0 a 1, en la imagen tal como la ves (la vista previa ya está girada como la cámara)
+      const caja = lienzo.getBoundingClientRect();
+      const fw = video.videoWidth || caja.width, fh = video.videoHeight || caja.height;
+      const esc2 = Math.min(caja.width / fw, caja.height / fh);
+      const iw = fw * esc2, ih = fh * esc2, ix = caja.left + (caja.width - iw) / 2, iy = caja.top + (caja.height - ih) / 2;
+      const punto = { x: Math.min(1, Math.max(0, (e.clientX - ix) / iw)), y: Math.min(1, Math.max(0, (e.clientY - iy) / ih)) };
+      const marca = h('div', { class: 'foco-toque' });
+      const m = marco.getBoundingClientRect();
+      marca.style.left = `${e.clientX - m.left}px`; marca.style.top = `${e.clientY - m.top}px`;
+      marco.append(marca); setTimeout(() => marca.remove(), 900);
+      const modo = modos.includes('continuous') ? 'continuous' : modos.includes('single-shot') ? 'single-shot' : null;
+      try { await pistaVideo.applyConstraints({ advanced: [{ pointsOfInterest: [punto], ...(modo ? { focusMode: modo } : {}) }] }); }
+      catch {
+        // Sin «punto de interés»: al menos se vuelve a enfocar
+        if (modos.includes('single-shot')) await pistaVideo.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(() => {});
+        if (modos.includes('continuous')) setTimeout(() => pistaVideo.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}), 1500);
+      }
+    });
+
     // --- Cambiar entre las cámaras traseras que el móvil deja ver al navegador (gran angular, tele…)
     let camaras = [];
     try {
@@ -1094,6 +1212,7 @@ function grabarConMarca(carpeta) {
         video.play().catch(() => {}); // sin esperar: en algunos móviles esta promesa no termina nunca
         rotulo();
         prepararZoom();
+        prepararEnfoque();
       };
       let ocupado = false;
       botonCamara.onclick = async () => {
@@ -1164,7 +1283,7 @@ function grabarConMarca(carpeta) {
     document.addEventListener('visibilitychange', alOcultar);
     const tipos = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
     const tipo = tipos.find((x) => window.MediaRecorder?.isTypeSupported?.(x)) || '';
-    aviso.textContent = 'La marca de tiempo queda grabada en la imagen. Pon el móvil en vertical u horizontal antes de pulsar «Grabar».';
+    aviso.textContent = 'La marca de tiempo queda grabada en la imagen. Pon el móvil en vertical u horizontal antes de pulsar «Grabar». Toca la imagen para enfocar.';
     boton.disabled = false;
     boton.onclick = async () => {
       if (grabador?.state === 'recording') return parar();
@@ -1398,12 +1517,52 @@ vistas.ajustes = async () => {
     h('section', { class: 'tarjeta' }, h('h3', {}, 'Ubicación'),
       interruptor('Convertir GPS en dirección', dirAuto, (v) => kv.set('direccionAuto', v),
         'Usa OpenStreetMap: se envían solo las coordenadas, sin ningún dato del expediente. Las coordenadas se guardan siempre aparte (dato GPS); si lo desactivas, tú escribes el lugar.')),
+    tarjetaFichasGuardadas(),
     h('section', { class: 'tarjeta' }, h('h3', {}, 'Cerrar sesión'),
       h('p', { class: 'sub' }, 'Borra del móvil todo lo guardado por la app (lista, fichas, PIN). No borra nada de OneDrive.'),
       h('button', { class: 'boton peligro ancho', onclick: cerrarSesion }, 'Cerrar sesión y borrar datos del móvil')),
     h('p', { class: 'sub centro' }, `Aletheia Campo ${VERSION_APP}`));
 };
 vistas.cambiarPin = () => pantallaPin({ cambiar: true });
+
+// ---------------------------------------------------------------- fichas guardadas en el móvil (RGPD)
+// Solo se guarda en el móvil lo necesario: las fichas que llevan más de 30 días sin abrirse se borran solas
+// (del móvil; en OneDrive no se toca nada). Se conservan la del último expediente y las que tienen algo pendiente.
+const DIAS_FICHAS = 30;
+async function fichasGuardadas() {
+  const out = [];
+  for (const k of await cache.claves()) {
+    if (typeof k !== 'string' || !k.startsWith('ficha:')) continue;
+    const f = await cache.get(k);
+    out.push({ carpetaId: k.slice(6), cuando: f?.cuando, abierta: f?.abierta });
+  }
+  return out;
+}
+async function idsAConservar() {
+  const ultimo = await kv.get('ultimoExpediente');
+  return [ultimo?.id, ...(await pendientes.todos()).map((p) => p.carpetaId)].filter(Boolean);
+}
+async function limpiarFichasViejas() {
+  const viejas = L.fichasCaducadas(await fichasGuardadas(), { dias: DIAS_FICHAS, conservar: await idsAConservar() });
+  for (const id of viejas) await cache.del('ficha:' + id);
+  return viejas.length;
+}
+function tarjetaFichasGuardadas() {
+  const texto = h('p', {}, '…');
+  const pintar = async () => {
+    const n = (await fichasGuardadas()).length;
+    texto.textContent = n ? `${n} ficha(s) guardada(s) en el móvil para consultarlas sin cobertura.` : 'No hay fichas guardadas en el móvil.';
+  };
+  pintar();
+  return h('section', { class: 'tarjeta' }, h('h3', {}, 'Fichas guardadas en el móvil'), texto,
+    h('p', { class: 'sub' }, `Las que llevan más de ${DIAS_FICHAS} días sin abrirse se borran solas del móvil. En OneDrive no se borra nada.`),
+    h('button', { class: 'boton sec', type: 'button', onclick: async () => {
+      if (!confirm('¿Borrar del móvil las fichas guardadas? Se conservan la del último expediente y las que tienen entradas pendientes. En OneDrive no se borra nada.')) return;
+      const conservar = new Set(await idsAConservar());
+      for (const f of await fichasGuardadas()) if (!conservar.has(f.carpetaId)) await cache.del('ficha:' + f.carpetaId);
+      pintar();
+    } }, 'Borrar fichas guardadas ahora'));
+}
 
 function tarjetaUsoPrivado() {
   const caja = h('section', { class: 'tarjeta' }, h('h3', {}, 'Uso privado'));

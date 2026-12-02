@@ -10,8 +10,75 @@
   "background_color": "#f4f2ee",
   "theme_color": "#23395b",
   "icons": [
-    { "src": "icons/icono-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icono-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icono-512-mask.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icons/icono-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icono-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icono-512-mask.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Nota de voz",
+      "short_name": "Nota de voz",
+      "description": "Grabar una nota de voz en el último expediente",
+      "url": "./?accion=nota",
+      "icons": [
+        {
+          "src": "icons/atajo-nota.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Nueva entrada",
+      "short_name": "Nueva entrada",
+      "description": "Nueva entrada en el último expediente",
+      "url": "./?accion=entrada",
+      "icons": [
+        {
+          "src": "icons/atajo-entrada.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Inicio de servicio",
+      "short_name": "Inicio",
+      "description": "Inicio de servicio en el último expediente",
+      "url": "./?accion=inicio",
+      "icons": [
+        {
+          "src": "icons/atajo-inicio.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Fin de servicio",
+      "short_name": "Fin",
+      "description": "Fin de servicio en el último expediente",
+      "url": "./?accion=fin",
+      "icons": [
+        {
+          "src": "icons/atajo-fin.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

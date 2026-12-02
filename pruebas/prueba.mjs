@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // Pruebas con DATOS INVENTADOS. Ejecutar:  node pruebas/prueba.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -26,6 +27,10 @@ console.log('Lógica:');
 await prueba('lee el nombre de carpeta', () => {
   assert.deepEqual(L.leerNombreCarpeta('0440 - EDP0150 - Ana Ejemplo'), { numero: '0440', edp: 'EDP0150', investigado: 'Ana Ejemplo' });
   assert.equal(L.leerNombreCarpeta('Plantillas'), null);
+  for (const n of ['0446 – EDP0163 - Ana Ejemplo', '0446 - EDP 0163 - Ana Ejemplo', '0446-EDP-0163 Ana Ejemplo', '0446 EDP0163 Ana Ejemplo', '0446_EDP0163_Ana Ejemplo'])
+    assert.deepEqual(L.leerNombreCarpeta(n), { numero: '0446', edp: 'EDP0163', investigado: n.endsWith('_Ana Ejemplo') ? 'Ana Ejemplo' : 'Ana Ejemplo' }, n);
+  assert.equal(L.leerNombreCarpeta('\u200b 0446 - EDP0163 - Ana Ejemplo').numero, '0446');
+  assert.deepEqual(L.leerNombreCarpeta('0446 - Ana Ejemplo'), { numero: '0446', edp: '', investigado: 'Ana Ejemplo' });
 });
 await prueba('reconoce el nombre de la ficha (ó compuesta o no)', () => {
   assert.ok(L.esNombreFicha('Información 0440.json', '440'));
@@ -41,6 +46,16 @@ await prueba('fusión: añade solo lo nuevo y no toca el resto', () => {
   assert.equal(ficha.valores.HISTORIAL.length, 2);
   assert.deepEqual({ ...ficha, valores: { ...ficha.valores, HISTORIAL: null } }, { ...f, valores: { ...f.valores, HISTORIAL: null } });
   assert.equal(f.valores.HISTORIAL.length, 1, 'el original no se modifica');
+});
+await prueba('GPS: formato «42.240612, -8.720700», aparte del lugar', () => {
+  assert.equal(L.formatoGPS(42.2406123, -8.7207), '42.240612, -8.720700');
+  assert.ok(L.esGPS('42.240612, -8.720700') && !L.esGPS('42.24061, -8.72070') && !L.esGPS('GPS 42.240612, -8.720700'));
+  const con = L.normalizarEntrada({ FECHA: '07/11/2026', HORA: '17:00', LUGAR: 'Rúa Ficticia 7, Vigo', GPS: '42.240612, -8.720700', TEXTO: 'x' });
+  assert.deepEqual(Object.keys(con), ['FECHA', 'HORA', 'LUGAR', 'GPS', 'TEXTO', 'FOTOS']);
+  assert.equal(con.LUGAR, 'Rúa Ficticia 7, Vigo');
+  const sin = L.normalizarEntrada({ FECHA: '07/11/2026', HORA: '17:00', LUGAR: '', TEXTO: 'x' });
+  assert.deepEqual(Object.keys(sin), ['FECHA', 'HORA', 'LUGAR', 'TEXTO', 'FOTOS'], 'sin GPS no se añade el dato');
+  assert.ok(!('GPS' in L.normalizarEntrada({ FECHA: 'a', HORA: 'b', GPS: 'basura', TEXTO: 'x' })));
 });
 await prueba('rechaza JSON que no son fichas del programa', () => {
   assert.throws(() => L.fusionarHistorial({ programa: 'Otro', valores: {} }, []));
@@ -114,6 +129,70 @@ function oneDriveFalso() {
   return { g, archivos, poner, carpeta, borrados: () => borrados };
 }
 
+// ---------- Ficha del PC 6.6 con datos que la app no conoce ----------
+console.log('Datos del PC que la app no conoce:');
+const fichaPC = (historial) => {
+  const v = { EXP_NUMERO: '99999', NOMBRE: 'Persona', APELLIDOS: 'Inventada Ñúñez', DATO_FUTURO: { a: [1, 2.5, true, null] } };
+  if (historial !== undefined) v.HISTORIAL = historial;
+  return { programa: 'Generador de Fichas', version: '6.6', guardado: '2026-11-08T04:00:00', valores: v, OTRO_BLOQUE: 'x' };
+};
+const entradaPC = (n) => ({ FECHA: '07/11/2026', HORA: `1${n}:00`, LUGAR: 'Rúa Inventada 1, Vigo', GPS: '42.240612, -8.720700', VIA: 'a pie', ordenador: 'PC-PRUEBA',
+  TEXTO: `Entrada ${n} del PC «con comillas» y salto\nde línea 🚗`, CAMPO_NUEVO: [1, 2],
+  FOTOS: [{ ruta: `Imagenes/Aportaciones/pc${n}.jpg`, pie: 'Pie ñ', giro: 90, tapar: [[0.0, 0.25, 1.0, 0.5], [0.1, 1e-05, 0.3333333333333333, 0.9]], OTRO: 'x' }] });
+// Python escribe el original (así 0.0 y 1.0 salen como decimales, igual que en el PC)
+const pyFicha = (obj, indent, ascii) => execFileSync('python3', ['-c', `import json,sys
+d=json.loads(sys.stdin.read())
+def fl(o):
+    if isinstance(o, dict): return {k: (fl(v) if k!='tapar' else [[float(x) for x in z] for z in v]) for k,v in o.items()}
+    if isinstance(o, list): return [fl(x) for x in o]
+    return o
+sys.stdout.write(json.dumps(fl(d), indent=${indent ?? 'None'}, ensure_ascii=${ascii ? 'True' : 'False'}))`], { input: JSON.stringify(obj) }).toString('utf8');
+const nuevaMovil = [{ FECHA: '08/11/2026', HORA: '05:00', LUGAR: 'Praza Ficticia', GPS: '42.111111, -8.222222', TEXTO: 'Entrada del móvil', FOTOS: [{ ruta: 'Imagenes/Aportaciones/MOVIL_x.jpg', pie: '' }] }];
+const comprobarPy = (original, resultado, indent, ascii, nuevas, comparar_formato = true) =>
+  assert.equal(execFileSync('python3', ['pruebas/comprobar_python.py'], { input: JSON.stringify({ original, resultado, indent, ascii, nuevas, comparar_formato }) }).toString().trim(), 'ok');
+
+for (const [indent, ascii] of [[4, false], [2, true], [null, true], ['\t', false]]) {
+  for (const [nombre, hist] of [['2 entradas', [entradaPC(1), entradaPC(2)]], ['1 entrada', [entradaPC(1)]], ['vacío', []], ['null', null], ['sin HISTORIAL', undefined]]) {
+    await prueba(`no toca nada del PC · historial ${nombre} · indent=${JSON.stringify(indent)} ascii=${ascii}`, () => {
+      const orig = pyFicha(fichaPC(hist), indent === '\t' ? "'\\t'" : indent, ascii);
+      const r = L.añadirAlHistorialBytes(new TextEncoder().encode(orig), nuevaMovil);
+      assert.equal(r.añadidas, 1);
+      comprobarPy(orig, new TextDecoder().decode(r.bytes), indent, ascii, 1);
+      // Repetir no duplica ni cambia un byte
+      const r2 = L.añadirAlHistorialBytes(r.bytes, nuevaMovil);
+      assert.equal(r2.añadidas, 0);
+      assert.deepEqual(Buffer.from(r2.bytes), Buffer.from(r.bytes));
+    });
+  }
+}
+await prueba('no toca nada del PC · con BOM, CRLF y salto final', () => {
+  const orig = '\ufeff' + pyFicha(fichaPC([entradaPC(1)]), 4, false).replace(/\n/g, '\r\n') + '\r\n';
+  const ob = new TextEncoder().encode(orig);
+  const r = L.añadirAlHistorialBytes(ob, nuevaMovil);
+  const t = new TextDecoder('utf-8', { ignoreBOM: true }).decode(r.bytes);
+  assert.ok(t.startsWith('\ufeff') && t.endsWith('}\r\n') && !/[^\r]\n/.test(t), 'mantiene BOM y CRLF');
+  // Todo lo anterior a la inserción es idéntico byte a byte, y todo lo posterior también
+  const ia = orig.lastIndexOf('}\r\n        ]'); // fin de la última entrada del PC
+  assert.ok(ia > 0);
+  assert.equal(t.slice(0, ia + 1), orig.slice(0, ia + 1));
+  assert.equal(t.slice(t.length - (orig.length - ia - 1)), orig.slice(ia + 1));
+  const limpio = (x) => x.slice(1).replace(/\r\n/g, '\n').replace(/\n$/, '');
+  comprobarPy(limpio(orig), limpio(t), 4, false, 1);
+});
+await prueba('JSON escrito a mano (formato raro): solo se inserta, nada más cambia', () => {
+  const orig = '{"valores":{"HISTORIAL":[ {"FECHA":"01/11/2026","HORA":"09:00","TEXTO":"a","FOTOS":[{"ruta":"x.jpg","giro":270,"tapar":[[0.0,0.0,1.0,1.0]]}]} ],"EXP_NUMERO":"99999"},"programa":"Generador de Fichas"}';
+  const r = L.añadirAlHistorialBytes(new TextEncoder().encode(orig), nuevaMovil);
+  const t = new TextDecoder().decode(r.bytes);
+  const corte = orig.indexOf('} ]') + 1;
+  assert.equal(t.slice(0, corte), orig.slice(0, corte));
+  assert.equal(t.slice(-(orig.length - corte)), orig.slice(corte));
+  comprobarPy(orig, t, null, true, 1, false);
+});
+await prueba('se niega a tocar fichas con historial raro o que no son del programa', () => {
+  assert.throws(() => L.añadirAlHistorialBytes(new TextEncoder().encode('{"programa":"Generador de Fichas","valores":{"HISTORIAL":"texto"}}'), nuevaMovil));
+  assert.throws(() => L.añadirAlHistorialBytes(new TextEncoder().encode('{"programa":"Otro","valores":{}}'), nuevaMovil));
+});
+
 console.log('OneDrive simulado:');
 const estiloPC = { bom: false, sangria: '    ', ascii: false, crlf: false, finalNL: false };
 
@@ -124,13 +203,15 @@ await prueba('el PC guarda mientras el móvil fusiona → se reintenta y no se p
   od.g.antesDeGuardar = async () => {
     const f = fichaBase();
     f.valores.TELEFONO = '600000000';
+    f.valores.HISTORIAL[0].FOTOS = [{ ruta: 'Imagenes/x.jpg', pie: '', giro: 180, tapar: [[0.5, 0.5, 0.75, 0.75]] }];
     f.valores.HISTORIAL.push({ FECHA: '04/11/2026', HORA: '08:00', LUGAR: '', TEXTO: 'Entrada del PC', FOTOS: [] });
     od.poner('Información 0440.json', L.escribirFichaBytes(f, estiloPC));
   };
   const r = await op.añadirAlHistorial('d', fichaIt.id, [{ FECHA: '04/11/2026', HORA: '09:30', LUGAR: 'Lugar inventado', TEXTO: 'Entrada del móvil', FOTOS: [] }]);
-  assert.deepEqual(r, { añadidas: 1, expNumero: '0440' });
+  assert.deepEqual(r, { añadidas: 1, descartadas: 0, expNumero: '0440' });
   const { obj, estilo } = L.leerFichaBytes(od.archivos.get('Información 0440.json').bytes);
   assert.equal(obj.valores.TELEFONO, '600000000', 'se conserva el cambio del PC');
+  assert.deepEqual(obj.valores.HISTORIAL[0].FOTOS[0], { ruta: 'Imagenes/x.jpg', pie: '', giro: 180, tapar: [[0.5, 0.5, 0.75, 0.75]] });
   assert.deepEqual(obj.valores.HISTORIAL.map((e) => e.TEXTO), ['Sale del domicilio.', 'Entrada del PC', 'Entrada del móvil']);
   assert.equal(estilo.sangria, '    ');
 });
@@ -154,8 +235,122 @@ await prueba('pendiente completo: foto + entrada + registro, y repetir no duplic
   assert.equal([...od.archivos.keys()].filter((k) => k.includes('MOVIL')).length, 1, 'la foto no se sube dos veces');
   const reg = new TextDecoder('utf-8', { ignoreBOM: true }).decode(od.archivos.get('Registro de actividad 0440.txt').bytes);
   assert.ok(reg.startsWith('Fecha\tHora\tOrdenador\tUsuario\tAcción\tDetalle\r\n'));
-  assert.equal(reg.split('\r\n').filter((l) => l.includes('\tMóvil\t')).length, 4);
+  assert.equal(reg.split('\r\n').filter((l) => l.includes('\tMóvil\t')).length, 3, 'foto + entrada; en el reintento solo «ya existente» (la foto ni se intenta)');
   assert.ok(reg.includes('ya existente (no se duplica)'));
+});
+
+await prueba('nota de voz: primero el audio, luego la entrada; nombre repetido → (2); registro «Nota de voz grabada»', async () => {
+  const od = oneDriveFalso();
+  od.poner('Información 0440.json', L.escribirFichaBytes(fichaBase(), estiloPC));
+  od.poner('Audios/Nota 2026-11-03 10-42-15.webm', new Uint8Array([9])); // ya existe otro audio con ese nombre
+  const orden = [];
+  const crear = od.g.crearNuevo, reemplazar = od.g.reemplazarSiNoCambio;
+  od.g.crearNuevo = async (...a) => { orden.push(a[2]); return crear(...a); };
+  od.g.reemplazarSiNoCambio = async (...a) => { orden.push('ficha/registro'); return reemplazar(...a); };
+  const op = crearOperaciones(od.g, { ordenador: 'Móvil', usuario: 'Usuario Prueba' });
+  const audio = new Blob([new Uint8Array(500)], { type: 'audio/webm;codecs=opus' });
+  const p = { id: 'v1', driveId: 'd', carpetaId: 'c', numero: '0440', fichaId: null, fase: 'fotos',
+    entrada: { FECHA: '03/11/2026', HORA: '10:42', LUGAR: 'C/ Inventada 12, Vigo', GPS: '42.240630, -8.720710', TEXTO: '' },
+    audio: { nombre: 'Nota 2026-11-03 10-42-15.webm', blob: audio, duracion: 23.4 },
+    fotos: [{ nombre: 'MOVIL_x.jpg', blob: new Blob([new Uint8Array([1])], { type: 'image/jpeg' }), pie: '' }] };
+  await op.procesarPendiente(p, async () => {});
+  assert.deepEqual(orden.slice(0, 2), ['Audios/Nota 2026-11-03 10-42-15.webm', 'Audios/Nota 2026-11-03 10-42-15 (2).webm'], 'lo primero es el audio (el nombre existe → (2))');
+  assert.ok(orden.indexOf('Imagenes/Aportaciones/MOVIL_x.jpg') > 1 && orden.indexOf('ficha/registro') > orden.indexOf('Imagenes/Aportaciones/MOVIL_x.jpg'), 'después la foto y al final la ficha: ' + orden);
+  assert.deepEqual([...od.archivos.get('Audios/Nota 2026-11-03 10-42-15.webm').bytes], [9], 'el otro audio no se toca');
+  const { obj } = L.leerFichaBytes(od.archivos.get('Información 0440.json').bytes);
+  const e = obj.valores.HISTORIAL.at(-1);
+  assert.deepEqual(e, { FECHA: '03/11/2026', HORA: '10:42', LUGAR: 'C/ Inventada 12, Vigo', GPS: '42.240630, -8.720710', TEXTO: '',
+    FOTOS: [{ ruta: 'Imagenes/Aportaciones/MOVIL_x.jpg', pie: '' }], AUDIO: 'Audios/Nota 2026-11-03 10-42-15 (2).webm', AUDIO_ESTADO: 'pendiente', AUDIO_DURACION: 23.4, ordenador: 'Móvil' });
+  assert.equal(p.audio.blob, null, 'la copia del móvil se suelta tras subir');
+  const reg = new TextDecoder().decode(od.archivos.get('Registro de actividad 0440.txt').bytes);
+  assert.ok(reg.includes('\tMóvil\tUsuario Prueba\tNota de voz grabada\tNota 2026-11-03 10-42-15 (2).webm\r\n'), reg);
+  // Reintento completo (como si se hubiera cortado antes de quitarla de la cola): no duplica nada
+  p.fase = 'fotos';
+  await op.procesarPendiente(p, async () => {});
+  const { obj: o2 } = L.leerFichaBytes(od.archivos.get('Información 0440.json').bytes);
+  assert.equal(o2.valores.HISTORIAL.length, obj.valores.HISTORIAL.length);
+  assert.equal([...od.archivos.keys()].filter((k) => k.startsWith('Audios/')).length, 2);
+});
+
+await prueba('subida incompleta: no se suelta la copia del móvil ni se añade la entrada', async () => {
+  const od = oneDriveFalso();
+  od.poner('Información 0440.json', L.escribirFichaBytes(fichaBase(), estiloPC));
+  const crear = od.g.crearNuevo;
+  od.g.crearNuevo = async (d, c, rel, contenido, t) => crear(d, c, rel, new Uint8Array((await contenido.arrayBuffer()).slice(0, 10)), t); // llega a medias
+  const op = crearOperaciones(od.g, { ordenador: 'Móvil', usuario: 'U' });
+  const audio = new Blob([new Uint8Array(500)], { type: 'audio/webm' });
+  const p = { id: 'v2', driveId: 'd', carpetaId: 'c', numero: '0440', fichaId: null, fase: 'fotos',
+    entrada: { FECHA: '12/11/2026', HORA: '10:45', LUGAR: '', TEXTO: '' }, audio: { nombre: 'Nota 2026-11-12 10-45-16.webm', blob: audio, duracion: 5 }, fotos: [] };
+  await assert.rejects(op.procesarPendiente(p, async () => {}), /no ha quedado completo/);
+  assert.equal(p.audio.blob, audio, 'la copia sigue en el móvil');
+  assert.ok(!p.audio.ruta);
+  const { obj } = L.leerFichaBytes(od.archivos.get('Información 0440.json').bytes);
+  assert.equal(obj.valores.HISTORIAL.length, 1, 'no se añade la entrada sin audio');
+  // Al reintentar con buena conexión: la subida a medias se queda (nunca se borra) y el audio va como (2)
+  od.g.crearNuevo = crear;
+  await op.procesarPendiente(p, async () => {});
+  assert.equal(p.audio.ruta, 'Audios/Nota 2026-11-12 10-45-16 (2).webm');
+  assert.equal(od.archivos.get('Audios/Nota 2026-11-12 10-45-16 (2).webm').bytes.length, 500);
+  assert.ok(od.archivos.has('Audios/Nota 2026-11-12 10-45-16.webm'));
+});
+
+await prueba('solo deja de estar pendiente si al releer OneDrive la entrada está dentro', async () => {
+  const od = oneDriveFalso();
+  od.poner('Información 0440.json', L.escribirFichaBytes(fichaBase(), estiloPC));
+  const reemplazar = od.g.reemplazarSiNoCambio;
+  od.g.reemplazarSiNoCambio = async (d, id, eTag, contenido) => ({ id, eTag }); // OneDrive dice «vale» pero no guarda nada
+  const op = crearOperaciones(od.g, { ordenador: 'Móvil', usuario: 'U' });
+  const p = { id: 'c1', driveId: 'd', carpetaId: 'c', numero: '0440', fichaId: null, fase: 'fotos', entrada: { FECHA: '12/11/2026', HORA: '11:36', LUGAR: 'x', TEXTO: 'Finaliza servicio.' }, fotos: [] };
+  await assert.rejects(op.procesarPendiente(p, async () => {}), /no confirma/);
+  assert.notEqual(p.fase, 'registro', 'sigue pendiente');
+  od.g.reemplazarSiNoCambio = reemplazar;
+  await op.procesarPendiente(p, async () => {});
+  const { obj } = L.leerFichaBytes(od.archivos.get('Información 0440.json').bytes);
+  assert.equal(obj.valores.HISTORIAL.filter((e) => e.TEXTO === 'Finaliza servicio.').length, 1);
+});
+await prueba('entrada descartada en el PC: no se sube ni la foto ni la entrada, y se anota', async () => {
+  const od = oneDriveFalso();
+  const f = fichaBase(); f.valores._DESCARTADAS = [['h', '12/11/2026', '11:36', 'Finaliza servicio.']];
+  od.poner('Información 0440.json', L.escribirFichaBytes(f, estiloPC));
+  const antes = Buffer.from(od.archivos.get('Información 0440.json').bytes);
+  const op = crearOperaciones(od.g, { ordenador: 'Móvil', usuario: 'U' });
+  const p = { id: 'c2', driveId: 'd', carpetaId: 'c', numero: '0440', fichaId: null, fase: 'fotos', entrada: { FECHA: '12/11/2026', HORA: '11:36', LUGAR: 'x', TEXTO: 'Finaliza servicio.' },
+    fotos: [{ nombre: 'MOVIL_z.jpg', blob: new Blob([new Uint8Array([1])], { type: 'image/jpeg' }), pie: '' }] };
+  await op.procesarPendiente(p, async () => {});
+  assert.deepEqual(Buffer.from(od.archivos.get('Información 0440.json').bytes), antes, 'la ficha no se toca');
+  assert.ok(!od.archivos.has('Imagenes/Aportaciones/MOVIL_z.jpg'), 'la foto no se sube');
+  assert.ok(new TextDecoder().decode(od.archivos.get('Registro de actividad 0440.txt').bytes).includes('entrada no subida (descartada en el PC)'));
+});
+
+await prueba('entrada solo con foto: se sube aunque ya haya otra sin texto en ese minuto', async () => {
+  const od = oneDriveFalso();
+  const f = fichaBase(); f.valores.HISTORIAL.push({ FECHA: '20/11/2026', HORA: '07:05', LUGAR: '', TEXTO: '', FOTOS: [{ ruta: 'Imagenes/Aportaciones/MOVIL_otra.jpg', pie: '' }] });
+  od.poner('Información 0440.json', L.escribirFichaBytes(f, estiloPC));
+  const op = crearOperaciones(od.g, { ordenador: 'Móvil', usuario: 'U' });
+  const p = { id: 'f1', driveId: 'd', carpetaId: 'c', numero: '0440', fichaId: null, fase: 'fotos', entrada: { FECHA: '20/11/2026', HORA: '07:05', LUGAR: '', TEXTO: '' },
+    fotos: [{ nombre: 'MOVIL_nueva.jpg', blob: new Blob([new Uint8Array([1, 2])], { type: 'image/jpeg' }), pie: '' }] };
+  await op.procesarPendiente(p, async () => {});
+  const { obj } = L.leerFichaBytes(od.archivos.get('Información 0440.json').bytes);
+  assert.deepEqual(obj.valores.HISTORIAL.at(-1).FOTOS, [{ ruta: 'Imagenes/Aportaciones/MOVIL_nueva.jpg', pie: '' }]);
+  assert.equal(obj.valores.HISTORIAL.length, 3);
+});
+
+await prueba('vídeo y fotos con su huella: se suben a Videos/ e Imagenes/, y la huella queda en la ficha y en el registro', async () => {
+  const od = oneDriveFalso();
+  od.poner('Información 0440.json', L.escribirFichaBytes(fichaBase(), estiloPC));
+  const op = crearOperaciones(od.g, { ordenador: 'Móvil', usuario: 'U' });
+  const vid = new Blob([new Uint8Array(5000)], { type: 'video/mp4' }), fot = new Blob([new Uint8Array([7, 7])], { type: 'image/jpeg' });
+  const hv = await L.huellaSha256(vid), hf = await L.huellaSha256(fot);
+  const p = { id: 'vv', driveId: 'd', carpetaId: 'c', numero: '0440', fichaId: null, fase: 'fotos', entrada: { FECHA: '27/11/2026', HORA: '10:00', LUGAR: '', TEXTO: '' },
+    fotos: [{ nombre: 'MOVIL_f.jpg', blob: fot, pie: '', sha256: hf }], videos: [{ nombre: 'MOVIL_v.mp4', blob: vid, pie: 'Sale', sha256: hv }] };
+  await op.procesarPendiente(p, async () => {});
+  const { obj } = L.leerFichaBytes(od.archivos.get('Información 0440.json').bytes);
+  const e = obj.valores.HISTORIAL.at(-1);
+  assert.deepEqual(e.FOTOS, [{ ruta: 'Imagenes/Aportaciones/MOVIL_f.jpg', pie: '', sha256: hf }]);
+  assert.deepEqual(e.VIDEOS, [{ ruta: 'Videos/MOVIL_v.mp4', pie: 'Sale', sha256: hv }]);
+  assert.equal(od.archivos.get('Videos/MOVIL_v.mp4').bytes.length, 5000);
+  const reg = new TextDecoder().decode(od.archivos.get('Registro de actividad 0440.txt').bytes);
+  assert.ok(reg.includes('Vídeo añadido\tVideos/MOVIL_v.mp4 · SHA-256 ' + hv) && reg.includes('Foto añadida\tImagenes/Aportaciones/MOVIL_f.jpg · SHA-256 ' + hf), reg);
 });
 
 await prueba('una foto distinta con el mismo nombre no se sobrescribe', async () => {
@@ -165,6 +360,238 @@ await prueba('una foto distinta con el mismo nombre no se sobrescribe', async ()
   const r = await op.subirFoto('d', 'c', 'X.jpg', new Blob([new Uint8Array([1, 2])]));
   assert.equal(r, 'Imagenes/Aportaciones/X_2.jpg');
   assert.deepEqual([...od.archivos.get('Imagenes/Aportaciones/X.jpg').bytes], [9]);
+});
+
+// ---------- Notas de voz ----------
+console.log('Notas de voz:');
+await prueba('entrada de nota de voz con el formato pedido', () => {
+  const e = L.normalizarEntrada({ FECHA: '03/11/2026', HORA: '10:42', LUGAR: 'C/ Inventada 12, Vigo', GPS: '42.240630, -8.720710', TEXTO: '',
+    AUDIO: 'Audios/Nota 2026-11-03 10-42-15.m4a', AUDIO_DURACION: 23.4321, FOTOS: [] });
+  assert.deepEqual(e, { FECHA: '03/11/2026', HORA: '10:42', LUGAR: 'C/ Inventada 12, Vigo', GPS: '42.240630, -8.720710', TEXTO: '', FOTOS: [],
+    AUDIO: 'Audios/Nota 2026-11-03 10-42-15.m4a', AUDIO_ESTADO: 'pendiente', AUDIO_DURACION: 23.4, ordenador: 'Móvil' });
+  assert.ok(!('ordenador' in L.normalizarEntrada({ FECHA: 'a', HORA: 'b', TEXTO: 'x' })), 'las entradas normales siguen igual');
+  assert.equal(L.nombreNotaVoz(new Date(2026, 10, 3, 10, 42, 15), 'm4a'), 'Nota 2026-11-03 10-42-15.m4a');
+  assert.equal(L.nombreAlternativoAudio('Nota 2026-11-03 10-42-15.webm', 3), 'Nota 2026-11-03 10-42-15 (3).webm');
+  assert.deepEqual(L.elegirFormatoAudio((t) => t.startsWith('audio/webm')), { tipo: 'audio/webm;codecs=opus', ext: 'webm' });
+  assert.deepEqual(L.elegirFormatoAudio(() => true), { tipo: 'audio/mp4;codecs=mp4a.40.2', ext: 'm4a' });
+  assert.equal(L.elegirFormatoAudio((t) => t === 'audio/mp4' || t.startsWith('audio/webm')).ext, 'webm', 'sin AAC → WebM/Opus');
+  assert.equal(L.extensionAudio('audio/mp4;codecs=mp4a.40.2'), 'm4a');
+  assert.equal(L.extensionAudio('audio/webm;codecs=opus'), 'webm');
+});
+await prueba('dos notas en el mismo minuto se añaden las dos; repetir no duplica', () => {
+  const n1 = { FECHA: '03/11/2026', HORA: '10:42', LUGAR: '', TEXTO: '', AUDIO: 'Audios/Nota 2026-11-03 10-42-15.m4a' };
+  const n2 = { ...n1, AUDIO: 'Audios/Nota 2026-11-03 10-42-50.m4a' };
+  const orig = new TextEncoder().encode(JSON.stringify(fichaPC([entradaPC(1)]), null, 4));
+  const r = L.añadirAlHistorialBytes(orig, [n1, n2]);
+  assert.equal(r.añadidas, 2);
+  assert.equal(L.añadirAlHistorialBytes(r.bytes, [n1, n2]).añadidas, 0);
+});
+await prueba('si el PC ya transcribió y dividió la nota, un reintento del móvil no la vuelve a añadir', () => {
+  const ruta = 'Audios/Nota 2026-11-03 10-42-15.m4a';
+  const transcritas = [
+    { FECHA: '03/11/2026', HORA: '10:42', LUGAR: 'X', TEXTO: 'Sale del portal.', FOTOS: [], AUDIO: ruta, AUDIO_ESTADO: 'transcrito', ordenador: 'PC' },
+    { FECHA: '03/11/2026', HORA: '10:55', LUGAR: 'X', TEXTO: 'Entra en 4821 KLM.', FOTOS: [], AUDIO: ruta, AUDIO_ESTADO: 'transcrito', ordenador: 'PC' }];
+  const orig = new TextEncoder().encode(JSON.stringify(fichaPC(transcritas), null, 4));
+  const r = L.añadirAlHistorialBytes(orig, [{ FECHA: '03/11/2026', HORA: '10:42', LUGAR: '', TEXTO: '', AUDIO: ruta }]);
+  assert.equal(r.añadidas, 0);
+  assert.deepEqual(Buffer.from(r.bytes), Buffer.from(orig), 'no se toca nada');
+});
+
+console.log('Lo del PC manda (_DESCARTADAS):');
+await prueba('clave de _DESCARTADAS como la del PC (60 caracteres, espacios normalizados, + audio)', () => {
+  const largo = 'El  investigado\n sale ' + 'x'.repeat(80) + ' 🚗';
+  assert.deepEqual(L.claveDescartada({ FECHA: '12/11/2026', HORA: '11:36', TEXTO: largo }), ['h', '12/11/2026', '11:36', ('El investigado sale ' + 'x'.repeat(80)).slice(0, 60)]);
+  assert.deepEqual(L.claveDescartada({ FECHA: '12/11/2026', HORA: '10:45', TEXTO: '', AUDIO: 'Audios\\Nota 2026-11-12 10-45-16.m4a' }), ['h', '12/11/2026', '10:45', '', 'Audios/Nota 2026-11-12 10-45-16.m4a']);
+  const e = { FECHA: '12/11/2026', HORA: '11:36', TEXTO: 'Finaliza  servicio de vigilancia y seguimiento.' };
+  assert.ok(L.estaDescartada(e, [['h', '12/11/2026', '11:36', 'Finaliza servicio de vigilancia y seguimiento.']]));
+  assert.ok(L.estaDescartada(e, ['["h", "12/11/2026", "11:36", "Finaliza servicio de vigilancia y seguimiento."]']), 'también si viene como texto');
+  assert.ok(!L.estaDescartada(e, [['h', '12/11/2026', '11:37', 'Finaliza servicio de vigilancia y seguimiento.']]));
+  assert.ok(!L.estaDescartada({ ...e, TEXTO: '' }, [['h', '12/11/2026', '11:36', '', 'Audios/otra.m4a']]), 'la descartada era otra nota de voz');
+  assert.ok(!L.estaDescartada(e, undefined) && !L.estaDescartada(e, []));
+  // Formato real del programa 7.x: un apartado por campo, claves como texto JSON, en MAYÚSCULAS y sin espacios
+  const real = { GALERIA_INVESTIGADO: ['["ruta", "IMAGENES/APORTACIONES/FOTOINVENTADA.JPG"]'],
+    HISTORIAL: ['["h", "12/11/2026", "11:36", "FINALIZASERVICIODEVIGILANCIAYSEGUIMIENTO."]'] };
+  assert.ok(L.estaDescartada(e, real), 'reconoce el formato real');
+  const entradaLarga = { FECHA: '12/11/2026', HORA: '09:12', TEXTO: 'El investigado se hace a un lado justo antes de llegar a la rotonda, se detiene con el vehículo en marcha y espera.' };
+  const clave60 = ('["h", "12/11/2026", "09:12", "' + Array.from(entradaLarga.TEXTO).slice(0, 60).join('').toUpperCase().replace(/\s+/g, '') + '"]');
+  assert.ok(L.estaDescartada(entradaLarga, { HISTORIAL: [clave60] }), 'texto largo recortado a 60 caracteres');
+  assert.ok(!L.estaDescartada({ ...entradaLarga, HORA: '09:13' }, { HISTORIAL: [clave60] }));
+  assert.ok(!L.estaDescartada(e, { GALERIA_INVESTIGADO: real.GALERIA_INVESTIGADO }), 'lo de otros campos no cuenta');
+});
+await prueba('no se sube lo descartado en el PC; _DESCARTADAS se conserva tal cual', () => {
+  const desc = [['h', '12/11/2026', '11:36', 'Finaliza servicio de vigilancia y seguimiento.'], ['h', '01/01/2026', '00:00', 'otra', 'Audios/x.m4a']];
+  const f = fichaPC([entradaPC(1)]); f.valores._DESCARTADAS = desc;
+  const orig = pyFicha(f, 4, false);
+  const r = L.añadirAlHistorialBytes(new TextEncoder().encode(orig), [{ FECHA: '12/11/2026', HORA: '11:36', LUGAR: 'x', TEXTO: 'Finaliza servicio de vigilancia y seguimiento.' }]);
+  assert.equal(r.añadidas, 0); assert.equal(r.descartadas, 1);
+  assert.equal(new TextDecoder().decode(r.bytes), orig, 'no se toca nada');
+  const r2 = L.añadirAlHistorialBytes(new TextEncoder().encode(orig), nuevaMovil);
+  comprobarPy(orig, new TextDecoder().decode(r2.bytes), 4, false, 1);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(r2.bytes)).valores._DESCARTADAS, desc);
+});
+await prueba('si el PC corrigió el texto de una entrada del móvil, no se vuelve a subir la versión vieja', () => {
+  const corregida = { FECHA: '12/11/2026', HORA: '11:30', LUGAR: 'Corregido', TEXTO: 'Texto corregido en el PC', FOTOS: [{ ruta: 'Imagenes/Aportaciones/MOVIL_20261112_112800_ab12.jpg', pie: '' }] };
+  const orig = new TextEncoder().encode(JSON.stringify(fichaPC([corregida]), null, 4));
+  const vieja = { FECHA: '12/11/2026', HORA: '11:28', LUGAR: 'x', TEXTO: 'Texto original del móvil', FOTOS: [{ ruta: 'Imagenes/Aportaciones/MOVIL_20261112_112800_ab12.jpg', pie: '' }] };
+  assert.equal(L.añadirAlHistorialBytes(orig, [vieja]).añadidas, 0, 'la reconoce por su foto');
+});
+
+console.log('Km del coche y entradas solo con foto:');
+await prueba('km: solo cifras, como texto; si no se anota, no se pone', () => {
+  for (const [ent, sal] of [['84120', '84120'], ['84.120', '84120'], [' 84 120 km', '84120'], ['84120,5', '84120'], ['84.120 Km.', '84120'], ['', ''], ['   ', '']])
+    assert.deepEqual(L.limpiarKM(ent), { km: sal }, ent);
+  for (const malo of ['abc', '84-120', '12345678', '8.4e4']) assert.ok(L.limpiarKM(malo).error, malo);
+  assert.equal(L.formatoKM('84120'), '84.120'); assert.equal(L.formatoKM('1234567'), '1.234.567'); assert.equal(L.formatoKM('950'), '950');
+  const e = L.normalizarEntrada({ FECHA: '20/11/2026', HORA: '07:00', LUGAR: 'C/ Inventada 12, Vigo', GPS: '42.240630, -8.720710', TEXTO: 'Se inicia servicio.', FOTOS: [], KM: '84.120' });
+  assert.deepEqual(e, { FECHA: '20/11/2026', HORA: '07:00', LUGAR: 'C/ Inventada 12, Vigo', GPS: '42.240630, -8.720710', TEXTO: 'Se inicia servicio.', FOTOS: [], KM: '84120', ordenador: 'Móvil' });
+  assert.deepEqual(Object.keys(L.normalizarEntrada({ FECHA: 'a', HORA: 'b', TEXTO: 'Finaliza servicio.', KM: '' })), ['FECHA', 'HORA', 'LUGAR', 'TEXTO', 'FOTOS'], 'sin km: como siempre');
+  const i1 = { FECHA: '21/11/2026', HORA: '07:00', TEXTO: 'Se inicia servicio.', KM: '84120' };
+  assert.notEqual(L.claveEntrada(i1), L.claveEntrada({ ...i1, KM: '84125' }), 'distintos km → distintas');
+  assert.equal(L.claveEntrada(i1), L.claveEntrada({ ...i1, KM: '84.120' }), 'mismos km escritos distinto → la misma');
+});
+await prueba('dos entradas solo con foto en el mismo minuto se añaden las dos (y no se duplican)', () => {
+  const f1 = { FECHA: '20/11/2026', HORA: '07:05', LUGAR: '', TEXTO: '', FOTOS: [{ ruta: 'Imagenes/Aportaciones/MOVIL_1.jpg', pie: '' }] };
+  const f2 = { ...f1, FOTOS: [{ ruta: 'Imagenes/Aportaciones/MOVIL_2.jpg', pie: '' }] };
+  const orig = new TextEncoder().encode(JSON.stringify(fichaPC([entradaPC(1)]), null, 4));
+  const r = L.añadirAlHistorialBytes(orig, [f1, f2]);
+  assert.equal(r.añadidas, 2);
+  assert.equal(L.añadirAlHistorialBytes(r.bytes, [f2, f1]).añadidas, 0);
+  assert.equal(JSON.parse(new TextDecoder().decode(r.bytes)).valores.HISTORIAL.at(-1).TEXTO, '');
+});
+
+console.log('Conflictos, servicio abierto y matrículas:');
+await prueba('detecta las copias en conflicto de OneDrive (y no la ficha buena)', () => {
+  assert.deepEqual(L.copiasEnConflicto(['Información 0439.json', 'Información 0439-DESKTOP-0851N1F.json', 'Registro de actividad 0439.txt',
+    'Registro de actividad 0439-DESKTOP-0851N1F.txt', 'Informacio\u0301n 0439-PC-2.json', 'Imagenes', 'Contrato 0439.pdf']).length, 3);
+  assert.deepEqual(L.copiasEnConflicto(['Información 0439.json', 'Registro de actividad 0439.txt']), []);
+});
+await prueba('servicio abierto: inicio sin fin (hoy o ayer); se cierra con el fin', () => {
+  const hoy = new Date(2026, 10, 21, 9, 0);
+  const ini = { FECHA: '21/11/2026', HORA: '07:00', TEXTO: 'Se inicia servicio.', KM: '84120' };
+  const fin = { FECHA: '21/11/2026', HORA: '10:00', TEXTO: 'Finaliza servicio y seguimiento sin haber localizado al investigado.' };
+  assert.equal(L.servicioAbierto([ini], hoy), ini);
+  assert.equal(L.servicioAbierto([ini, fin], hoy), null);
+  assert.equal(L.servicioAbierto([fin, ini], hoy), null, 'manda la hora, no el orden');
+  assert.equal(L.servicioAbierto([{ ...ini, FECHA: '20/11/2026', HORA: '22:00' }], hoy)?.HORA, '22:00', 'servicio de noche: ayer');
+  assert.equal(L.servicioAbierto([{ ...ini, FECHA: '18/11/2026' }], hoy), null, 'uno olvidado de hace días no molesta');
+  const finMismoMinuto = { ...fin, HORA: '07:00' };
+  assert.equal(L.servicioAbierto([ini, finMismoMinuto], hoy), null, 'a igual hora, vale el último añadido');
+});
+await prueba('matrículas de la ficha, sin repetir, y se insertan con espacios', () => {
+  const m = L.matriculasDeFicha({ DETALLE_VEHICULOS: [{ MARCA: 'Marca X', MODELO: 'Modelo Y', MATRICULA: '0000xxx', COLOR: 'Gris' }, { MATRICULA: '0000 XXX' }, { MARCA: 'Sin matrícula' }, { MATRICULA: '1111YYY' }] });
+  assert.deepEqual(m, [{ matricula: '0000XXX', detalle: 'Marca X Modelo Y · Gris' }, { matricula: '1111YYY', detalle: '' }]);
+  assert.deepEqual(L.matriculasDeFicha({}), []);
+  const conFam = L.matriculasDeFicha({ DETALLE_VEHICULOS: [{ MATRICULA: '0000XXX' }],
+    OTROS_FAMILIARES: [{ RELACION: 'Hermana', NOMBRE: 'Berta', VEHICULO: 'Seat Ibiza 1234 BCD gris' }, { RELACION: 'Padre', VEHICULO: '0000 xxx' }, { NOMBRE: 'Sin coche', VEHICULO: '' }, { RELACION: 'Amigo/a', VEHICULO: 'Moto roja' }] });
+  assert.deepEqual(conFam, [{ matricula: '0000XXX', detalle: '' }, { matricula: '1234 BCD', detalle: 'Seat Ibiza gris', de: 'Hermana · Berta' }, { matricula: 'MOTO ROJA', detalle: '', de: 'Amigo/a' }]);
+  assert.equal(L.insertarEnTexto('Sube al vehículo', 16, '0000XXX').texto, 'Sube al vehículo 0000XXX ');
+  assert.equal(L.insertarEnTexto('Sube al  y se va', 8, '0000XXX').texto, 'Sube al 0000XXX y se va');
+});
+
+console.log('Hora de la foto y resumen del día:');
+const leerBuf = (n) => { const b = readFileSync(new URL('./' + n, import.meta.url)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
+await prueba('lee la hora en que se hizo la foto y su GPS (EXIF), sin sacar la foto del móvil', () => {
+  const r = L.leerExif(leerBuf('foto_exif_inventada.jpg'));
+  assert.equal(L.fechaES(r.fecha) + ' ' + L.horaSegES(r.fecha), '20/11/2026 09:12:05', 'DateTimeOriginal (no la fecha de edición)');
+  assert.equal(L.formatoGPS(r.gps.lat, r.gps.lon), '42.240600, -8.720700');
+  assert.deepEqual(L.leerExif(leerBuf('foto_sin_exif.jpg')), { fecha: null, gps: null });
+  assert.deepEqual(L.leerExif(new ArrayBuffer(10)), { fecha: null, gps: null }, 'no es JPEG');
+  assert.equal(L.horaES(L.fechaDeNombre('20261120_091205.jpg')), '09:12');
+  assert.equal(L.fechaES(L.fechaDeNombre('VID-2026-11-20 09-12-05.mp4.jpg')), '20/11/2026');
+  assert.equal(L.fechaDeNombre('IMG_1234.jpg'), null);
+});
+await prueba('resumen del día: tramos de servicio, km (mayor − menor), entradas y fotos', () => {
+  const d = '21/11/2026';
+  const es = [
+    { FECHA: d, HORA: '07:00', TEXTO: 'Se inicia servicio.', KM: '84120', FOTOS: [] },
+    { FECHA: d, HORA: '08:15', TEXTO: 'Sale del domicilio.', FOTOS: [{ ruta: 'a' }, { ruta: 'b' }] },
+    { FECHA: d, HORA: '10:00', TEXTO: 'Finaliza servicio.', KM: '84.310', FOTOS: [] },
+    { FECHA: d, HORA: '17:30', TEXTO: 'Se inicia servicio.', FOTOS: [] },
+    { FECHA: '20/11/2026', HORA: '09:00', TEXTO: 'Otro día', KM: '1', FOTOS: [{ ruta: 'c' }] },
+  ];
+  const r = L.resumenDia(es, d);
+  assert.deepEqual(r, { entradas: 4, fotos: 2, tramos: [['07:00', '10:00']], abiertoDesde: '17:30', minutos: 180, kmDesde: 84120, kmHasta: 84310,
+    kmFacturables: 190, kmServicio: 190, kmTrayecto: null, conTrayecto: false });
+  assert.equal(L.duracionHM(r.minutos), '3 h 00 min');
+  assert.equal(L.resumenDia(es, '01/01/2026'), null);
+});
+await prueba('trayecto despacho ↔ servicio: formato para el PC y km facturables', () => {
+  const sal = L.normalizarEntrada({ FECHA: '24/11/2026', HORA: '07:40', LUGAR: 'Despacho', GPS: '42.240600, -8.720700', TEXTO: 'Salida del despacho.', FOTOS: [], KM: '84.080', TRAYECTO: 'salida' });
+  assert.deepEqual(Object.keys(sal), ['FECHA', 'HORA', 'LUGAR', 'GPS', 'TEXTO', 'FOTOS', 'KM', 'TRAYECTO', 'ordenador']);
+  assert.equal(sal.TRAYECTO, 'salida'); assert.equal(sal.KM, '84080'); assert.equal(sal.ordenador, 'Móvil');
+  assert.equal(L.tipoTrayecto({ TRAYECTO: 'regreso' }), 'llegada'); assert.equal(L.tipoTrayecto({ TEXTO: 'Vuelta al despacho' }), 'llegada');
+  assert.equal(L.tipoTrayecto({ TEXTO: 'Sale del domicilio.' }), null);
+  const d = '24/11/2026';
+  const dia = [
+    { FECHA: d, HORA: '07:40', TEXTO: 'Salida del despacho.', KM: '84080', TRAYECTO: 'salida' },
+    { FECHA: d, HORA: '08:15', TEXTO: 'Se inicia servicio.', KM: '84120' },
+    { FECHA: d, HORA: '09:00', TEXTO: 'Sale del domicilio.', FOTOS: [{ ruta: 'a' }] },
+    { FECHA: d, HORA: '11:00', TEXTO: 'Finaliza servicio.', KM: '84160' },
+    { FECHA: d, HORA: '11:50', TEXTO: 'Llegada al despacho.', KM: '84205', TRAYECTO: 'llegada' },
+  ];
+  const r = L.resumenDia(dia, d);
+  assert.equal(r.kmFacturables, 125, 'de la salida a la llegada');
+  assert.equal(r.kmServicio, 40, 'lo que se movió el investigado');
+  assert.equal(r.kmTrayecto, 85);
+  assert.equal(r.entradas, 3, 'los trayectos no cuentan como entradas');
+  assert.equal(L.trayectoAbierto(dia.slice(0, 4), new Date(2026, 10, 24, 12))?.HORA, '07:40', 'salida sin llegada');
+  assert.equal(L.trayectoAbierto(dia, new Date(2026, 10, 24, 12)), null);
+});
+
+console.log('Huella digital, vídeos y «Cómo llegar»:');
+await prueba('huella SHA-256 igual que la de Node (por trozos y de una vez)', async () => {
+  const { createHash, randomBytes } = await import('node:crypto');
+  for (const n of [0, 1, 55, 56, 63, 64, 65, 1000, 300001]) {
+    const b = randomBytes(n), hsh = L.crearSha256();
+    for (let i = 0; i < b.length; i += 777) hsh.añadir(b.subarray(i, i + 777));
+    assert.equal(hsh.fin(), createHash('sha256').update(b).digest('hex'), 'n=' + n);
+  }
+  const grande = randomBytes(66 * 1024 * 1024);
+  assert.equal(await L.huellaSha256(new Blob([grande])), createHash('sha256').update(grande).digest('hex'));
+  assert.equal(await L.huellaSha256(new Blob(['abc'])), createHash('sha256').update('abc').digest('hex'));
+});
+await prueba('entradas con huellas y vídeos: formato', () => {
+  const h1 = 'a'.repeat(64), h2 = 'b'.repeat(64), h3 = 'c'.repeat(64);
+  const e = L.normalizarEntrada({ FECHA: '27/11/2026', HORA: '10:00', LUGAR: '', TEXTO: 'x', FOTOS: [{ ruta: 'Imagenes/Aportaciones/a.jpg', pie: '', sha256: h1 }, { ruta: 'b.jpg', sha256: 'malo' }],
+    VIDEOS: [{ ruta: 'Videos/MOVIL_v.mp4', pie: 'Salida', sha256: h2 }], AUDIO: 'Audios/Nota.m4a', AUDIO_SHA256: h3 });
+  assert.deepEqual(e.FOTOS, [{ ruta: 'Imagenes/Aportaciones/a.jpg', pie: '', sha256: h1 }, { ruta: 'b.jpg', pie: '' }]);
+  assert.deepEqual(e.VIDEOS, [{ ruta: 'Videos/MOVIL_v.mp4', pie: 'Salida', sha256: h2 }]);
+  assert.equal(e.AUDIO_SHA256, h3);
+  assert.ok(!('VIDEOS' in L.normalizarEntrada({ FECHA: 'a', HORA: 'b', TEXTO: 'x' })));
+  assert.equal(L.enlaceRuta('Rúa Inventada 1, Vigo'), 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=R%C3%BAa%20Inventada%201%2C%20Vigo');
+});
+
+await prueba('fecha interna de un vídeo MP4 (al principio o al final del archivo)', () => {
+  for (const n of ['video_fecha_final.mp4', 'video_fecha_inicio.mp4']) {
+    const b = leerBuf(n);
+    const f = L.leerFechaMp4(b.slice(0, 1000), b.slice(Math.max(0, b.byteLength - 4000)));
+    assert.equal(f?.toISOString(), '2026-11-20T08:12:05.000Z', n);
+  }
+  assert.equal(L.leerFechaMp4(new ArrayBuffer(100)), null);
+});
+
+await prueba('vídeo con marca: orientación del móvil', () => {
+  assert.equal(L.orientacionPorGravedad(0.3, 9.7), 0);
+  assert.equal(L.orientacionPorGravedad(9.7, 0.5), 90);
+  assert.equal(L.orientacionPorGravedad(0.1, -9.7), 180);
+  assert.equal(L.orientacionPorGravedad(-9.7, 1), 270);
+  assert.equal(L.giroNecesario(90, 0), 90);
+  assert.equal(L.giroNecesario(270, 0), 270);
+  assert.equal(L.giroNecesario(90, 90), 0); // si la pantalla ya ha girado, no hay que girar nada
+  assert.equal(L.giroNecesario(0, 90), 270);
+});
+
+await prueba('versiones y limpieza de fichas guardadas', async () => {
+  assert.ok(L.compararVersiones('1.10.0', '1.9.2') > 0);
+  assert.ok(L.compararVersiones('1.19.0', '1.19.0') === 0);
+  assert.ok(L.compararVersiones('1.18.1', '1.19') < 0);
+  const fs = await import('node:fs');
+  const v = JSON.parse(fs.readFileSync(new URL('../version.json', import.meta.url), 'utf8')).version;
+  const app = fs.readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+  assert.equal(app.match(/const VERSION_APP = '([^']+)'/)[1], v, 'version.json y VERSION_APP deben coincidir');
+  const dia = 86400000, ahora = 100 * dia;
+  const fichas = [{ carpetaId: 'a', cuando: 10 * dia }, { carpetaId: 'b', cuando: 10 * dia, abierta: 95 * dia }, { carpetaId: 'c', cuando: 1 }, { carpetaId: 'd', cuando: 99 * dia }];
+  assert.deepEqual(L.fichasCaducadas(fichas, { ahora, dias: 30, conservar: ['c'] }), ['a']);
 });
 
 console.log(`\n${ok} pruebas superadas.`);

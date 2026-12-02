@@ -795,3 +795,18 @@ export function orientacionPorGravedad(x, y) {
 // Grados que hay que girar la imagen de la cámara (que llega de pie respecto a la pantalla)
 // para que quede de pie en la realidad. 0, 90, 180 o 270.
 export const giroNecesario = (fisico, pantalla) => (((fisico - pantalla) % 360) + 360) % 360;
+
+// ---------- Versiones de la app ----------
+// «1.10.0» es mayor que «1.9.2». Devuelve >0, 0 o <0.
+export function compararVersiones(a, b) {
+  const pa = String(a || '').split('.').map((x) => parseInt(x, 10) || 0), pb = String(b || '').split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
+// ---------- Protección de datos: fichas guardadas en el móvil ----------
+// Fichas que llevan más de «dias» sin abrirse. Nunca la del último expediente ni las que tienen entradas pendientes.
+export function fichasCaducadas(fichas, { ahora = Date.now(), dias = 30, conservar = [] } = {}) {
+  const limite = ahora - dias * 86400000, guardar = new Set(conservar);
+  return fichas.filter((f) => !guardar.has(f.carpetaId) && (f.abierta || f.cuando || 0) < limite).map((f) => f.carpetaId);
+}

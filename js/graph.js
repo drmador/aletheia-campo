@@ -42,7 +42,7 @@ export function crearGraph({ token, fetch: f = (...a) => fetch(...a) }) {
 
   return {
     pedir,
-    yo: () => pedir('/me?$select=displayName,userPrincipalName'),
+    yo: () => pedir('/me?$select=id,displayName,userPrincipalName'),
     raiz: () => pedir(`/me/drive/root?$select=${CAMPOS}`),
 
     item: (driveId, id) =>
@@ -92,6 +92,33 @@ export function crearGraph({ token, fetch: f = (...a) => fetch(...a) }) {
         cabeceras: { 'Content-Type': tipo },
         cuerpo: contenido,
       }),
+
+    /**
+     * Sube un archivo grande (vídeos) por trozos con una «sesión de subida» de OneDrive.
+     * Si ya existe uno con ese nombre falla (409): nunca sobrescribe. El archivo solo aparece en
+     * OneDrive cuando ha llegado entero. `progreso(0..1)` opcional.
+     */
+    async subirGrande(driveId, carpetaId, rel, blob, progreso) {
+      const s = await pedir(`/drives/${driveId}/items/${carpetaId}:/${ruta(rel)}:/createUploadSession`, {
+        metodo: 'POST', cabeceras: { 'Content-Type': 'application/json' },
+        cuerpo: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'fail' } }),
+      });
+      const TROZO = 320 * 1024 * 16; // 5 MB (múltiplo de 320 KB, como pide OneDrive)
+      let resp = null;
+      for (let o = 0; o < blob.size || (blob.size === 0 && o === 0); o += TROZO) {
+        const fin = Math.min(o + TROZO, blob.size);
+        for (let intento = 0; ; intento++) {
+          const r = await f(s.uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${o}-${Math.max(fin - 1, 0)}/${blob.size}` }, body: blob.slice(o, fin) });
+          if (r.ok) { if (r.status === 200 || r.status === 201) resp = await r.json(); break; }
+          if (r.status === 409) throw new ErrorGraph(409, 'Ya existe un archivo con ese nombre');
+          if ((r.status >= 500 || r.status === 429) && intento < 3) { await espera(2000 * (intento + 1)); continue; }
+          throw new ErrorGraph(r.status, 'Error al subir el vídeo (' + r.status + ')');
+        }
+        progreso?.(fin / (blob.size || 1));
+        if (blob.size === 0) break;
+      }
+      return resp;
+    },
 
     /** Busca archivos por nombre dentro de una carpeta (y sus subcarpetas). */
     async buscar(driveId, carpetaId, texto) {
