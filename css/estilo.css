@@ -262,3 +262,20 @@ video.video { width: 100%; max-height: 260px; border-radius: 10px; background: #
 .aviso-version .boton { flex: 0 0 auto; min-height: 40px; padding: 6px 14px; background: #fff; color: #1c2a44; }
 .foco-toque { position: absolute; width: 70px; height: 70px; margin: -35px 0 0 -35px; border: 2px solid #ffd54a; border-radius: 8px; pointer-events: none; animation: foco .9s ease-out forwards; }
 @keyframes foco { 0% { transform: scale(1.4); opacity: 1; } 60% { transform: scale(1); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
+
+/* 1.20: pantalla negra, foto con marca, servicio sin cerrar, Mi día, buscar en el historial */
+.capa-negra { position: fixed; inset: 0; z-index: 9999; background: #000; display: flex; align-items: flex-end; justify-content: center; padding-bottom: calc(18px + env(safe-area-inset-bottom)); cursor: pointer; }
+.negra-texto { color: #2a2a2a; font-size: .8rem; font-variant-numeric: tabular-nums; user-select: none; }
+.capa-grabadora.modo-foto .grabando-indicador { display: none; }
+.capa-grabadora.flash .marco-lienzo { animation: flash .18s ease-out; }
+@keyframes flash { from { opacity: .2; } to { opacity: 1; } }
+.servicio-abierto.olvidado { border-color: #c77700; background: rgba(255, 170, 0, .12); }
+.aviso-dir { display: block; width: 100%; text-align: left; margin: 0 0 10px; font: inherit; color: inherit; cursor: pointer; }
+.fila-buscar { margin: 12px 0 6px; }
+.fila-buscar .sub { display: block; margin-top: 4px; }
+.buscar-historial { width: 100%; }
+.nav-dia { display: flex; gap: 8px; align-items: center; }
+.nav-dia .fecha-dia { flex: 1; }
+.nav-dia .boton { flex: 0 0 auto; min-width: 52px; }
+.fila-dia { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.total-dia p { margin: 4px 0; }

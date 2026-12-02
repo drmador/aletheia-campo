@@ -205,7 +205,7 @@ export function crearOperaciones(graph, { ordenador, usuario }, opciones = {}) {
     }
     if (p.fase !== 'registro') {
       // 3.º la entrada en la ficha
-      const entrada = { ...p.entrada, FOTOS: p.fotos.map((f) => ({ ruta: f.ruta, pie: f.pie || '', sha256: f.sha256 })) };
+      const entrada = { ...p.entrada, FOTOS: p.fotos.map((f) => ({ ruta: f.ruta, pie: f.pie || '', sha256: f.sha256, ...(f.marca === true ? { marca: true } : {}) })) };
       if ((p.videos || []).length) entrada.VIDEOS = p.videos.map((v) => ({ ruta: v.ruta, pie: v.pie || '', sha256: v.sha256, marca: v.marca === true }));
       if (p.audio) Object.assign(entrada, { AUDIO: p.audio.ruta, AUDIO_DURACION: p.audio.duracion, AUDIO_SHA256: p.audio.sha256 });
       const r = await añadirAlHistorial(p.driveId, p.fichaId, [entrada]);

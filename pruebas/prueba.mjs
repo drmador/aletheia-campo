@@ -594,4 +594,20 @@ await prueba('versiones y limpieza de fichas guardadas', async () => {
   assert.deepEqual(L.fichasCaducadas(fichas, { ahora, dias: 30, conservar: ['c'] }), ['a']);
 });
 
+await prueba('servicio sin cerrar, buscar en el historial y fotos con marca', () => {
+  const ini = (f, h) => ({ FECHA: f, HORA: h, TEXTO: 'Se inicia servicio.' }), fin = (f, h) => ({ FECHA: f, HORA: h, TEXTO: 'Finaliza servicio.' });
+  const ahora = new Date(2026, 11, 2, 20, 0);
+  assert.ok(L.servicioSinCerrar([ini('02/12/2026', '09:00')], ahora, 10));
+  assert.equal(L.servicioSinCerrar([ini('02/12/2026', '12:00')], ahora), null); // 8 h → aún no
+  assert.equal(L.servicioSinCerrar([ini('30/11/2026', '09:00'), fin('30/11/2026', '14:00')], ahora), null);
+  assert.equal(L.servicioSinCerrar([ini('28/11/2026', '09:00')], ahora).horas, 107);
+  assert.equal(L.servicioSinCerrar([ini('01/09/2026', '09:00')], ahora), null); // más de 30 días: no se avisa
+  const e = { FECHA: '02/12/2026', HORA: '10:15', LUGAR: 'Rúa Ficticia 7, Vigo', TEXTO: 'Sale en el Seat gris 1234 BCD hacia el polígono.', KM: '84120', FOTOS: [{ pie: 'Portal del número 7' }] };
+  for (const q of ['seat gris', 'RUA ficticia', '1234BCD', '1234-bcd', '1234 bcd', '84120', '02/12', 'portal', 'poligono']) assert.ok(L.coincideBusqueda(e, q), q);
+  for (const q of ['renault', '9999 ZZZ']) assert.ok(!L.coincideBusqueda(e, q), q);
+  assert.ok(L.coincideBusqueda(e, '  '));
+  const n = L.normalizarEntrada({ FECHA: '02/12/2026', HORA: '10:15', TEXTO: 'x', FOTOS: [{ ruta: 'Imagenes/Aportaciones/a_marca.jpg', pie: '', marca: true }, { ruta: 'b.jpg', pie: '' }] });
+  assert.deepEqual(n.FOTOS, [{ ruta: 'Imagenes/Aportaciones/a_marca.jpg', pie: '', marca: true }, { ruta: 'b.jpg', pie: '' }]);
+});
+
 console.log(`\n${ok} pruebas superadas.`);

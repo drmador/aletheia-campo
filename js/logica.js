@@ -94,7 +94,7 @@ export function normalizarEntrada(e) {
   };
   if (esGPS(limpiaTexto(e.GPS))) out.GPS = limpiaTexto(e.GPS);
   out.TEXTO = limpiaTexto(e.TEXTO);
-  out.FOTOS = (e.FOTOS || []).map((f) => ({ ruta: f.ruta, pie: f.pie || '', ...(esSha256(f.sha256) ? { sha256: f.sha256 } : {}) }));
+  out.FOTOS = (e.FOTOS || []).map((f) => ({ ruta: f.ruta, pie: f.pie || '', ...(esSha256(f.sha256) ? { sha256: f.sha256 } : {}), ...(f.marca === true ? { marca: true } : {}) }));
   if (Array.isArray(e.VIDEOS) && e.VIDEOS.length)
     out.VIDEOS = e.VIDEOS.map((f) => ({ ruta: f.ruta, pie: f.pie || '', ...(esSha256(f.sha256) ? { sha256: f.sha256 } : {}), ...(f.marca === true ? { marca: true } : {}) }));
   // Nota de voz: AUDIO, AUDIO_ESTADO ("pendiente"), AUDIO_DURACION (segundos, opcional), ordenador
@@ -216,6 +216,40 @@ export function servicioAbierto(entradas, ahora = new Date()) {
   if (!a) return null;
   const dias = Math.round((new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate()) - new Date(a, m - 1, d)) / 86400000);
   return dias >= 0 && dias <= 1 ? ultima : null;
+}
+
+/**
+ * Servicio olvidado: el último inicio/fin es un INICIO de hace más de «horas» (y como mucho de hace 30 días).
+ * Devuelve { entrada, horas } o null. `entradas` en orden de creación (las pendientes al final).
+ */
+export function servicioSinCerrar(entradas, ahora = new Date(), horas = 10) {
+  let ultima = null;
+  for (const e of entradas || []) {
+    if (!e || !(esInicioServicio(e.TEXTO) || esFinServicio(e.TEXTO))) continue;
+    if (!ultima || ordenEntrada(e) >= ordenEntrada(ultima)) ultima = e;
+  }
+  if (!ultima || !esInicioServicio(ultima.TEXTO)) return null;
+  const [d, m, a] = limpiaTexto(ultima.FECHA).split('/').map(Number);
+  const [hh, mm] = limpiaTexto(ultima.HORA).split(':').map(Number);
+  if (!a) return null;
+  const h = (ahora - new Date(a, m - 1, d, hh || 0, mm || 0)) / 3600000;
+  return h >= horas && h <= 30 * 24 ? { entrada: ultima, horas: Math.floor(h) } : null;
+}
+
+// ---------- Buscar en el historial ----------
+// Texto de una entrada para buscar: sin acentos, en minúsculas y sin espacios ni guiones en las matrículas
+const normalBusqueda = (t) => limpiaTexto(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export function textoBusqueda(e) {
+  const partes = [e?.FECHA, e?.HORA, e?.LUGAR, e?.TEXTO, e?.KM, e?.GPS,
+    ...(Array.isArray(e?.FOTOS) ? e.FOTOS.map((f) => f?.pie) : []), ...(Array.isArray(e?.VIDEOS) ? e.VIDEOS.map((f) => f?.pie) : [])];
+  const t = normalBusqueda(partes.filter(Boolean).join(' '));
+  return t + ' ' + t.replace(/[\s-]+/g, ''); // «1234 ABC», «1234-ABC» y «1234ABC» se encuentran igual
+}
+export function coincideBusqueda(e, consulta) {
+  const q = normalBusqueda(consulta).split(/\s+/).filter(Boolean);
+  if (!q.length) return true;
+  const t = textoBusqueda(e);
+  return q.every((p) => t.includes(p) || t.includes(p.replace(/-/g, '')));
 }
 
 // ---------- Matrículas de la ficha ----------

@@ -205,3 +205,11 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 
 - **Aviso de versión nueva:** cuando hay una versión publicada más reciente que la que tienes abierta, aparece arriba «Hay una versión nueva — Actualizar» (en la lista, el expediente o Ajustes; nunca a mitad de una entrada, una nota de voz o un vídeo). El archivo `version.json` del repositorio indica la versión publicada.
 - **Fichas guardadas en el móvil:** las fichas que llevan más de 30 días sin abrirse se borran solas del móvil (en OneDrive no se toca nada). Se conservan siempre la del último expediente y las que tienen entradas pendientes. En **Ajustes → Fichas guardadas en el móvil** ves cuántas hay y puedes borrarlas al momento.
+
+## Novedades 1.20
+
+- **🌑 Pantalla negra (modo discreto):** mientras grabas un vídeo con marca (botón 🌑) o una nota de voz («🌑 Pantalla negra»), la pantalla se pone negra y la grabación sigue. Abajo, muy tenue, se ve el tiempo de grabación. Un toque en cualquier sitio la quita.
+- **📸 Foto con marca:** en «Nueva entrada». Hace fotos con la fecha, la hora con segundos, el expediente y el GPS dentro de la imagen. Puedes hacer varias seguidas y pulsar «Listo». En la ficha llevan `"marca": true` y el archivo termina en `_marca.jpg`.
+- **Servicio sin cerrar:** si un «Inicio de servicio» lleva más de 10 horas sin «Fin», sale un aviso naranja en el expediente y en la lista de expedientes, con un botón para poner el fin (corrige la fecha y la hora reales).
+- **📅 Mi día:** botón en la lista de expedientes. Resume una fecha (◀ ▶ para cambiar de día): servicios, horas, km facturables, entradas y fotos de cada expediente, con el total del día. Incluye los expedientes abiertos en el móvil en los últimos 30 días y lo pendiente de subir.
+- **🔎 Buscar en el historial:** encima de las entradas de cada expediente. Busca por texto, lugar, matrícula (con o sin espacio o guion), km, fecha o pie de foto.

@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa } from './vistas.js';
 
-const VERSION_APP = '1.19.1';
+const VERSION_APP = '1.20.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -492,14 +492,21 @@ vistas.elegirRaiz = async () => {
 vistas.directorio = async () => {
   const raiz = await kv.get('raiz');
   if (!raiz) return ir('elegirRaiz', {}, { reemplazar: true });
-  const main = pantalla('Expedientes', { acciones: [chipPendientes(), h('button', { 'aria-label': 'Ajustes', onclick: () => ir('ajustes') }, '⚙')] });
+  const main = pantalla('Expedientes', { acciones: [chipPendientes(), h('button', { 'aria-label': 'Mi día', onclick: () => ir('miDia') }, '📅'), h('button', { 'aria-label': 'Ajustes', onclick: () => ir('ajustes') }, '⚙')] });
+  const avisosServicio = h('div', { class: 'avisos-servicio' });
   const buscar = h('input', { type: 'search', placeholder: 'Buscar por número, EDP o nombre…', autocomplete: 'off' });
   const ultimo = await kv.get('ultimoExpediente');
   if (ultimo) main.append(h('button', { class: 'boton sec ancho ultimo-exp', onclick: () => ir('expediente', { carpeta: ultimo }) },
     '↩ Último: ', h('strong', {}, ultimo.numero), ' · ', ultimo.investigado || ultimo.edp || ultimo.name));
   const lista = h('ul', { class: 'lista' });
-  main.append(buscar, lista);
+  main.append(avisosServicio, buscar, lista);
   let datos = (await cache.get('directorio')) || null;
+  // ¿Algún servicio iniciado y sin cerrar desde hace más de 10 h? (con las fichas guardadas y lo pendiente)
+  historialesGuardados().then((hs) => {
+    const avisos = hs.map((x) => ({ ...x, olvidado: L.servicioSinCerrar(x.entradas) })).filter((x) => x.olvidado);
+    avisosServicio.replaceChildren(...avisos.map((x) => h('button', { class: 'servicio-abierto olvidado aviso-dir', type: 'button', onclick: () => ir('expediente', { carpeta: x.carpeta, pestana: 'historial' }) },
+      h('strong', {}, `⚠ ${x.carpeta.numero}: servicio sin cerrar`), ` desde el ${x.olvidado.entrada.FECHA} a las ${x.olvidado.entrada.HORA}. Toca para ponerle el fin.`)));
+  }).catch(() => {});
   buscar.value = sessionStorage.getItem('busqueda') || '';
 
   const pintar = () => {
@@ -688,7 +695,9 @@ async function vistaHistorial(carpeta, valores) {
     L.tipoTrayecto(e) && L.limpiaTexto(e.TRAYECTO) ? h('span', { class: 'etiqueta-colab' }, '🏢 Trayecto (solo para facturar)') : null,
     error ? h('p', { class: 'sub' }, error) : null);
   // ¿Hay un servicio iniciado sin finalizar? (con lo de la ficha y lo pendiente de subir)
-  const abierto = L.servicioAbierto([...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)]);
+  const todas = [...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)];
+  const olvidado = L.servicioSinCerrar(todas);
+  const abierto = olvidado ? null : L.servicioAbierto(todas);
   const out = [];
   // Resumen de hoy (lo de la ficha + lo pendiente de subir)
   const rd = L.resumenDia([...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)], L.fechaES());
@@ -707,6 +716,10 @@ async function vistaHistorial(carpeta, valores) {
   if (enRuta && !abierto) out.push(h('div', { class: 'servicio-abierto en-ruta' },
     h('div', {}, h('strong', {}, `🏢 Saliste del despacho a las ${enRuta.HORA}`), enRuta.FECHA !== L.fechaES() ? ` del ${enRuta.FECHA}` : '', enRuta.KM ? ` · 🚗\u00a0${L.formatoKM(enRuta.KM)}\u00a0km` : ''),
     h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'llegada' }) }, '🏢 Llegada al despacho')));
+  if (olvidado) out.push(h('div', { class: 'servicio-abierto olvidado' },
+    h('div', {}, h('strong', {}, `⚠ El servicio iniciado el ${olvidado.entrada.FECHA} a las ${olvidado.entrada.HORA} sigue abierto`),
+      ` (${olvidado.horas >= 48 ? Math.floor(olvidado.horas / 24) + ' días' : olvidado.horas + ' h'}). ¿Se te olvidó poner el fin?`),
+    h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'fin', olvidado: true }) }, '■ Poner el fin de servicio')));
   if (abierto) out.push(h('div', { class: 'servicio-abierto' },
     h('div', {}, h('strong', {}, `▶ Servicio iniciado a las ${abierto.HORA}`), abierto.FECHA !== L.fechaES() ? ` del ${abierto.FECHA}` : '', abierto.KM ? ` · 🚗\u00a0${L.formatoKM(abierto.KM)}\u00a0km` : ''),
     h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'fin' }) }, '■ Finalizar servicio')));
@@ -719,6 +732,19 @@ async function vistaHistorial(carpeta, valores) {
   h('div', { class: 'botones servicio' },
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'fin' }) }, '■ Fin de servicio'),
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'llegada' }) }, '🏢 Llegada al despacho')));
+  // Buscador dentro del historial (texto, lugar, matrícula, km, fecha…)
+  const tarjetas = [];
+  if (pend.length + hist.length > 1) {
+    const cuenta = h('span', { class: 'sub' });
+    const caja = h('input', { type: 'search', placeholder: '🔎 Buscar en el historial (texto, lugar, matrícula, fecha…)', autocomplete: 'off', class: 'buscar-historial' });
+    const filtrar = () => {
+      let n = 0;
+      for (const [el, e] of tarjetas) { const si = L.coincideBusqueda(e, caja.value); el.hidden = !si; if (si) n++; }
+      cuenta.textContent = caja.value.trim() ? `${n} de ${tarjetas.length} entradas` : '';
+    };
+    caja.addEventListener('input', filtrar);
+    out.push(h('div', { class: 'fila-buscar' }, caja, cuenta));
+  }
   for (const p of pend) {
     const t = tarjeta(p.audio ? { ...p.entrada, AUDIO: p.audio.nombre, AUDIO_ESTADO: 'pendiente', AUDIO_DURACION: p.audio.duracion, _audioSinSubir: !p.audio.ruta } : p.entrada, { pendiente: true, error: p.error });
     if (p.audio) {
@@ -733,6 +759,7 @@ async function vistaHistorial(carpeta, valores) {
       const url = URL.createObjectURL(f.blob);
       return h('div', { class: 'mini', onclick: () => verFoto(url, f.pie) }, h('img', { src: url, alt: f.pie || f.nombre }));
     })));
+    tarjetas.push([t, { ...p.entrada, FOTOS: p.fotos.map((f) => ({ pie: f.pie })) }]);
     out.push(t);
   }
   for (const e of hist) {
@@ -740,6 +767,7 @@ async function vistaHistorial(carpeta, valores) {
     if (e.AUDIO) t.append(etiquetaAudio('subido'), reproductorAudio(carpeta, e.AUDIO, pend));
     if (Array.isArray(e.FOTOS) && e.FOTOS.length) t.append(rejillaFotos(carpeta, e.FOTOS));
     if (Array.isArray(e.VIDEOS) && e.VIDEOS.length) t.append(...e.VIDEOS.map((v) => botonVideo(carpeta, v)));
+    tarjetas.push([t, e]);
     out.push(t);
   }
   if (!pend.length && !hist.length) out.push(h('p', { class: 'vacio' }, valores ? 'El historial está vacío.' : 'Historial no disponible todavía.'));
@@ -902,7 +930,7 @@ const RAPIDAS = {
   llegada: { titulo: '🏢 Llegada al despacho', texto: 'Llegada al despacho.', trayecto: 'llegada' },
 };
 
-vistas.nuevaEntrada = async ({ carpeta, tipo }) => {
+vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false }) => {
   const ahora = new Date();
   const fotos = [];
   const rapida = RAPIDAS[tipo] || null;
@@ -1027,7 +1055,7 @@ vistas.nuevaEntrada = async ({ carpeta, tipo }) => {
       fichaId: cacheFicha?.fichaId || null,
       expNumero: String(cacheFicha?.obj?.valores?.EXP_NUMERO ?? '').trim() || null,
       entrada: { FECHA: F, HORA: Hh, LUGAR: lugar.value.trim(), ...(gpsActual ? { GPS: gpsActual } : {}), TEXTO: texto.value.trim(), ...(k.km ? { KM: k.km } : {}), ...(rapida?.trayecto ? { TRAYECTO: rapida.trayecto } : {}) },
-      fotos: fotos.map((f) => ({ nombre: f.nombre, blob: f.blob, pie: f.pie.trim(), sha256: f.sha256 })),
+      fotos: fotos.map((f) => ({ nombre: f.nombre, blob: f.blob, pie: f.pie.trim(), sha256: f.sha256, ...(f.marca ? { marca: true } : {}) })),
       videos: videos.map((v) => ({ nombre: v.nombre, blob: v.blob, pie: v.pie.trim(), sha256: v.sha256, ...(v.marca ? { marca: true } : {}) })),
     });
     fotos.forEach((f) => URL.revokeObjectURL(f.url));
@@ -1070,6 +1098,11 @@ vistas.nuevaEntrada = async ({ carpeta, tipo }) => {
     h('div', { class: 'botones' },
       h('button', { class: 'boton sec', type: 'button', onclick: () => camara.click() }, '📷 Cámara'),
       h('button', { class: 'boton sec', type: 'button', onclick: () => galeria.click() }, '🖼 Galería'),
+      h('button', { class: 'boton sec', type: 'button', onclick: async () => {
+        const r = await hacerFotosConMarca(carpeta);
+        for (const x of r?.fotos || []) fotos.push({ nombre: L.nombreFotoMovil(x.fecha).replace(/\.jpg$/, '_marca.jpg'), blob: x.blob, pie: '', url: URL.createObjectURL(x.blob), marca: true });
+        if (r?.fotos?.length) pintarFotos();
+      } }, '📸 Foto con marca'),
       h('button', { class: 'boton sec', type: 'button', onclick: () => entradaVideo.click() }, '🎬 Vídeo'),
       h('button', { class: 'boton sec', type: 'button', onclick: async () => {
         const r = await grabarConMarca(carpeta);
@@ -1081,6 +1114,7 @@ vistas.nuevaEntrada = async ({ carpeta, tipo }) => {
     guardar,
     h('p', { class: 'sub' }, enLinea() ? 'Se subirá a OneDrive al guardar.' : 'Sin conexión: se guarda en el móvil y se subirá sola cuando vuelva la cobertura.'));
   gps();
+  if (olvidado) estado(main, 'Servicio sin cerrar: pon la fecha y la hora a las que terminó de verdad (abajo) y, si los tienes, los km.', 'aviso');
   if (rapida) setTimeout(() => km.focus(), 50); // abre el teclado de números
 };
 
@@ -1089,16 +1123,50 @@ vistas.nuevaEntrada = async ({ carpeta, tipo }) => {
 // el expediente y el GPS. La marca nace con el vídeo: el original ya la lleva y su huella la cubre.
 // Solo graba con la pantalla delante; si la app pasa a segundo plano, se para y se guarda lo grabado.
 const MAX_SEGUNDOS_VIDEO = 30 * 60;
-function grabarConMarca(carpeta) {
+
+// ---------------------------------------------------------------- pantalla negra (modo discreto)
+// Tapa toda la pantalla de negro mientras se sigue grabando (en pantallas OLED, el negro es como apagada).
+// Abajo, muy tenue, el tiempo de grabación. Un toque en cualquier sitio la quita.
+function pantallaNegra(textoTenue = () => '') {
+  const txt = h('div', { class: 'negra-texto' });
+  const capa = h('div', { class: 'capa-negra', role: 'button', 'aria-label': 'Volver a ver la pantalla' }, txt);
+  let wake = null;
+  navigator.wakeLock?.request('screen').then((w) => { wake = w; }).catch(() => {});
+  const pintar = () => { txt.textContent = [textoTenue(), 'toca para volver'].filter(Boolean).join(' · '); };
+  pintar();
+  const reloj = setInterval(pintar, 1000);
+  const quitar = () => { clearInterval(reloj); wake?.release?.().catch(() => {}); capa.remove(); };
+  capa.addEventListener('click', quitar);
+  document.body.append(capa);
+  return quitar;
+}
+
+// Franja con la marca de tiempo (la misma en vídeos y fotos)
+function dibujarFranja(ctx, W, H, d, lineaExp) {
+  const dos = (n) => String(n).padStart(2, '0');
+  const t = Math.max(14, Math.round(Math.min(W, H) * 0.04));
+  const lineas = [`${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()}  ${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`, lineaExp];
+  const alto = t * 1.35 * lineas.length + t * 0.6;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, H - alto, W, alto);
+  ctx.fillStyle = '#ffffff'; ctx.font = `600 ${t}px system-ui, sans-serif`; ctx.textBaseline = 'top';
+  lineas.forEach((l, i) => ctx.fillText(l, t * 0.5, H - alto + t * 0.3 + i * t * 1.35, W - t));
+}
+
+/** Fotos con marca de tiempo: abre la misma cámara que el vídeo con marca, pero con «📸 Hacer foto». */
+const hacerFotosConMarca = (carpeta) => grabarConMarca(carpeta, { foto: true });
+
+function grabarConMarca(carpeta, { foto = false } = {}) {
   return new Promise(async (resolver) => {
+    const fotosHechas = [];
     let quitarSensor = () => {};
     let flujo = null, grabador = null, wake = null, anim = 0, reloj = 0, gpsWatch = null, gpsTxt = '', partes = [], inicio = null, cerrado = false;
     const video = h('video', { muted: true, playsInline: true, autoplay: true });
     const lienzo = h('canvas', { class: 'lienzo-marca' });
     const tiempo = h('span', { class: 'tiempo' }, '0:00');
     const aviso = h('div', { class: 'sub' }, 'Preparando la cámara…');
-    const boton = h('button', { class: 'boton peligro grande', type: 'button', disabled: true }, '● Grabar');
+    const boton = h('button', { class: 'boton peligro grande', type: 'button', disabled: true }, foto ? '📸 Hacer foto' : '● Grabar');
     const cancelar = h('button', { class: 'boton sec', type: 'button' }, 'Cancelar');
+    const botonNegra = h('button', { class: 'boton sec', type: 'button', title: 'Pantalla negra' }, '🌑');
     video.className = 'video-fuente';
     const marco = h('div', { class: 'marco-lienzo' }, lienzo);
     // Zoom y cambio de cámara (solo aparecen si el móvil los ofrece al navegador)
@@ -1106,13 +1174,15 @@ function grabarConMarca(carpeta) {
     const zoomTxt = h('span', { class: 'zoom-valor' }, '1×');
     const filaZoom = h('div', { class: 'fila-zoom', hidden: true }, h('span', {}, '🔍'), zoom, zoomTxt);
     const botonCamara = h('button', { class: 'boton sec cambiar-camara', type: 'button', hidden: true }, '🔄 Cámara');
-    const capa = h('div', { class: 'capa-grabadora' }, video, marco, h('div', { class: 'controles-grabadora' }, h('div', { class: 'grabando-indicador pequeño' }, h('span', { class: 'punto' }), tiempo), filaZoom, aviso, h('div', { class: 'botones' }, boton, botonCamara, cancelar)));
+    const capa = h('div', { class: 'capa-grabadora' + (foto ? ' modo-foto' : '') }, video, marco, h('div', { class: 'controles-grabadora' }, h('div', { class: 'grabando-indicador pequeño' }, h('span', { class: 'punto' }), tiempo), filaZoom, aviso, h('div', { class: 'botones' }, boton, botonCamara, ...(foto ? [] : [botonNegra]), cancelar)));
     document.body.append(capa);
     const ctx = lienzo.getContext('2d');
     const dos = (n) => String(n).padStart(2, '0');
     const exp = `Exp. ${carpeta.numero}${carpeta.edp ? ' · ' + carpeta.edp : ''}`;
+    let quitarNegra = null;
     const terminar = (resultado) => {
       if (cerrado) return; cerrado = true;
+      quitarNegra?.();
       cancelAnimationFrame(anim); clearInterval(reloj);
       if (gpsWatch != null) navigator.geolocation.clearWatch(gpsWatch);
       quitarSensor();
@@ -1123,10 +1193,14 @@ function grabarConMarca(carpeta) {
       resolver(resultado);
     };
     const parar = () => { if (grabador?.state === 'recording') { boton.disabled = true; aviso.textContent = 'Guardando…'; grabador.stop(); } };
-    const alOcultar = () => { if (document.hidden) { if (grabador?.state === 'recording') parar(); else terminar(null); } };
-    cancelar.onclick = () => { if (grabador?.state === 'recording') { grabador.onstop = () => terminar(null); grabador.stop(); } else terminar(null); };
+    const alOcultar = () => { if (document.hidden) { if (grabador?.state === 'recording') parar(); else terminar(foto && fotosHechas.length ? { fotos: fotosHechas } : null); } };
+    cancelar.onclick = () => {
+      if (foto) return terminar(fotosHechas.length ? { fotos: fotosHechas } : null);
+      if (grabador?.state === 'recording') { grabador.onstop = () => terminar(null); grabador.stop(); } else terminar(null);
+    };
+    botonNegra.onclick = () => { quitarNegra = pantallaNegra(() => (grabador?.state === 'recording' ? '● ' + tiempo.textContent : '')); };
     try {
-      flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true });
+      flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: !foto });
     } catch (e) {
       aviso.textContent = e.name === 'NotAllowedError' ? 'Sin permiso para la cámara o el micrófono. Actívalo en los ajustes de Chrome.' : 'No se pudo usar la cámara: ' + e.message;
       cancelar.textContent = 'Cerrar';
@@ -1271,20 +1345,52 @@ function grabarConMarca(carpeta) {
       const mw = marco.clientWidth, mh = marco.clientHeight;
       const estiloVista = r % 180 ? `width:${mh}px;height:${mw}px;transform:translate(-50%,-50%) rotate(${r}deg)` : `width:${mw}px;height:${mh}px;transform:translate(-50%,-50%) rotate(${r}deg)`;
       if (lienzo.dataset.vista !== estiloVista) { lienzo.dataset.vista = estiloVista; lienzo.style.cssText = estiloVista; }
-      const t = Math.max(14, Math.round(Math.min(W, H) * 0.04));
-      const lineas = [`${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()}  ${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`, [exp, gpsTxt].filter(Boolean).join('  ·  ')];
-      const alto = t * 1.35 * lineas.length + t * 0.6;
-      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, H - alto, W, alto);
-      ctx.fillStyle = '#ffffff'; ctx.font = `600 ${t}px system-ui, sans-serif`; ctx.textBaseline = 'top';
-      lineas.forEach((l, i) => ctx.fillText(l, t * 0.5, H - alto + t * 0.3 + i * t * 1.35, W - t));
+      dibujarFranja(ctx, W, H, d, [exp, gpsTxt].filter(Boolean).join('  ·  '));
       anim = requestAnimationFrame(pintar);
     };
     pintar();
     document.addEventListener('visibilitychange', alOcultar);
     const tipos = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
     const tipo = tipos.find((x) => window.MediaRecorder?.isTypeSupported?.(x)) || '';
-    aviso.textContent = 'La marca de tiempo queda grabada en la imagen. Pon el móvil en vertical u horizontal antes de pulsar «Grabar». Toca la imagen para enfocar.';
+    aviso.textContent = foto
+      ? 'La marca de tiempo queda grabada en la foto. Toca la imagen para enfocar. Puedes hacer varias.'
+      : 'La marca de tiempo queda grabada en la imagen. Pon el móvil en vertical u horizontal antes de pulsar «Grabar». Toca la imagen para enfocar. 🌑 = pantalla negra.';
     boton.disabled = false;
+    if (foto) {
+      // Foto: a la máxima resolución que dé la cámara (si el navegador lo permite) y, si no, el fotograma de la vista previa
+      const conLimiteF = (promesa, ms) => Promise.race([promesa, new Promise((_, mal) => setTimeout(() => mal(new Error('tiempo')), ms))]);
+      boton.onclick = async () => {
+        if (boton.disabled) return;
+        boton.disabled = true;
+        const d = new Date();
+        const r = L.giroNecesario(fisico, anguloPantalla());
+        let fuente = video, fw = video.videoWidth, fh = video.videoHeight;
+        try {
+          if ('ImageCapture' in window) {
+            const b = await conLimiteF(new ImageCapture(pistaVideo).takePhoto(), 6000);
+            const bmp = await createImageBitmap(b, { imageOrientation: 'from-image' });
+            // Solo se usa si viene orientada igual que la vista previa (si no, no se sabe hacia dónde girarla)
+            if ((bmp.width > bmp.height) === (fw > fh)) { fuente = bmp; fw = bmp.width; fh = bmp.height; }
+          }
+        } catch { /* se usa el fotograma de la vista previa */ }
+        const c = document.createElement('canvas');
+        [c.width, c.height] = r % 180 ? [fh, fw] : [fw, fh];
+        const cx = c.getContext('2d');
+        cx.translate(c.width / 2, c.height / 2); cx.rotate(-r * Math.PI / 180);
+        cx.drawImage(fuente, -fw / 2, -fh / 2, fw, fh);
+        cx.setTransform(1, 0, 0, 1, 0, 0);
+        dibujarFranja(cx, c.width, c.height, d, [exp, gpsTxt].filter(Boolean).join('  ·  '));
+        const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92));
+        if (blob) {
+          fotosHechas.push({ blob, fecha: d });
+          capa.classList.add('flash'); setTimeout(() => capa.classList.remove('flash'), 180);
+          aviso.textContent = `${fotosHechas.length} ${fotosHechas.length === 1 ? 'foto hecha' : 'fotos hechas'} (${c.width}×${c.height}). Pulsa «Listo» para añadirlas a la entrada.`;
+          cancelar.textContent = `Listo (${fotosHechas.length})`;
+        } else aviso.textContent = 'No se pudo hacer la foto. Inténtalo otra vez.';
+        boton.disabled = false;
+      };
+      return;
+    }
     boton.onclick = async () => {
       if (grabador?.state === 'recording') return parar();
       fijada = fisico; ajustarLienzo(); // la orientación queda fija durante todo el vídeo
@@ -1332,7 +1438,11 @@ vistas.notaVoz = async ({ carpeta }) => {
   const notaGps = h('div', { class: 'sub' }, 'Buscando ubicación…');
   const zonaFin = h('div', { hidden: true });
   const cab = h('p', { class: 'sub' }, `${L.fechaES(inicio)} · ${L.horaES(inicio)} (hora de inicio)`);
-  main.append(cab, indicador, aviso, parar, h('p'), h('label', {}, 'Lugar'), lugar, notaGps, zonaFin);
+  const botonNegra = h('button', { class: 'boton sec ancho', type: 'button', onclick: () => {
+    const quitar = pantallaNegra(() => (estadoNota === 'grabando' ? '● ' + indicador.querySelector('.tiempo').textContent : ''));
+    const vigilar = setInterval(() => { if (estadoNota !== 'grabando') { clearInterval(vigilar); quitar(); } }, 500);
+  } }, '🌑 Pantalla negra (sigue grabando)');
+  main.append(cab, indicador, aviso, parar, h('p'), botonNegra, h('p'), h('label', {}, 'Lugar'), lugar, notaGps, zonaFin);
 
   // Ubicación (misma lógica que las entradas normales), en paralelo a la grabación
   ubicacionActual().then((u) => {
@@ -1392,7 +1502,7 @@ vistas.notaVoz = async ({ carpeta }) => {
     indicador.classList.add('parado');
     indicador.querySelector('.punto').textContent = '✓';
     aviso.textContent = `Nota guardada (${duracionTexto(duracion)}). Se subirá a OneDrive y el PC la transcribirá.`;
-    parar.hidden = true;
+    parar.hidden = true; botonNegra.hidden = true;
     pintarFin(blob);
   }
 
@@ -1524,6 +1634,72 @@ vistas.ajustes = async () => {
     h('p', { class: 'sub centro' }, `Aletheia Campo ${VERSION_APP}`));
 };
 vistas.cambiarPin = () => pantallaPin({ cambiar: true });
+
+// ---------------------------------------------------------------- historiales guardados en el móvil
+// Para «Mi día» y los avisos: el historial de cada ficha guardada en el móvil más sus entradas pendientes.
+async function historialesGuardados() {
+  const dir = (await cache.get('directorio'))?.lista || [];
+  const ultimo = await kv.get('ultimoExpediente');
+  const pend = await pendientes.todos();
+  const out = new Map();
+  for (const k of await cache.claves()) {
+    if (typeof k !== 'string' || !k.startsWith('ficha:')) continue;
+    const id = k.slice(6);
+    const f = await cache.get(k);
+    const carpeta = dir.find((x) => x.id === id) || (ultimo?.id === id ? ultimo : null);
+    if (!carpeta) continue;
+    out.set(id, { carpeta, entradas: Array.isArray(f?.obj?.valores?.HISTORIAL) ? [...f.obj.valores.HISTORIAL] : [] });
+  }
+  for (const p of pend.sort((a, b) => a.creado - b.creado)) {
+    if (!out.has(p.carpetaId)) {
+      const carpeta = dir.find((x) => x.id === p.carpetaId) || { id: p.carpetaId, driveId: p.driveId, numero: p.numero, investigado: p.investigado, name: p.numero };
+      out.set(p.carpetaId, { carpeta, entradas: [] });
+    }
+    out.get(p.carpetaId).entradas.push({ ...p.entrada, FOTOS: p.fotos || [] });
+  }
+  return [...out.values()];
+}
+
+// ---------------------------------------------------------------- Mi día
+// Resumen de una fecha con todos los expedientes guardados en el móvil: servicios, horas, km y entradas.
+vistas.miDia = async ({ fecha } = {}) => {
+  const dia = fecha && L.esFechaES(fecha) ? fecha : L.fechaES();
+  const [d, m, a] = dia.split('/').map(Number);
+  const main = pantalla('Mi día', { atras: true });
+  const mover = (dias) => ir('miDia', { fecha: L.fechaES(new Date(a, m - 1, d + dias)) }, { reemplazar: true });
+  const selector = h('input', { type: 'date', value: `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`, class: 'fecha-dia',
+    onchange: (e) => { const [y, mo, da] = e.target.value.split('-').map(Number); if (y) ir('miDia', { fecha: L.fechaES(new Date(y, mo - 1, da)) }, { reemplazar: true }); } });
+  const hoy = dia === L.fechaES();
+  main.append(h('div', { class: 'nav-dia' },
+    h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Día anterior', onclick: () => mover(-1) }, '◀'),
+    selector,
+    h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Día siguiente', disabled: hoy, onclick: () => mover(1) }, '▶')),
+    h('p', { class: 'sub centro' }, hoy ? 'Hoy' : new Date(a, m - 1, d).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })));
+  const filas = (await historialesGuardados()).map((x) => ({ ...x, rd: L.resumenDia(x.entradas, dia) })).filter((x) => x.rd)
+    .sort((x, y) => String(x.carpeta.numero).localeCompare(String(y.carpeta.numero)));
+  if (!filas.length) {
+    main.append(h('p', { class: 'vacio' }, 'No hay entradas de este día en los expedientes guardados en el móvil.'));
+  } else {
+    let minutos = 0, km = 0, conKm = false, entradas = 0, fotosT = 0;
+    for (const { carpeta, rd } of filas) {
+      minutos += rd.minutos; entradas += rd.entradas; fotosT += rd.fotos;
+      if (rd.kmFacturables != null) { km += rd.kmFacturables; conKm = true; }
+      const partes = [];
+      if (rd.tramos.length) partes.push('▶ ' + rd.tramos.map(([x, y]) => `${x}–${y}`).join(', ') + ` (${L.duracionHM(rd.minutos)})`);
+      if (rd.abiertoDesde) partes.push(`en curso desde las ${rd.abiertoDesde}`);
+      if (rd.kmFacturables != null) partes.push(`🚗 ${rd.conTrayecto ? 'facturables ' : ''}${L.formatoKM(rd.kmFacturables)}\u00a0km`);
+      partes.push(`${rd.entradas} ${rd.entradas === 1 ? 'entrada' : 'entradas'}`, `${rd.fotos} ${rd.fotos === 1 ? 'foto' : 'fotos'}`);
+      main.append(h('button', { class: 'tarjeta fila-dia', type: 'button', onclick: () => ir('expediente', { carpeta, pestana: 'historial' }) },
+        h('div', {}, h('strong', {}, carpeta.numero), ' · ', carpeta.investigado || carpeta.edp || carpeta.name || ''),
+        h('div', { class: 'sub' }, partes.join(' · '))));
+    }
+    main.append(h('section', { class: 'tarjeta total-dia' }, h('h3', {}, 'Total del día'),
+      h('p', {}, `⏱ ${L.duracionHM(minutos)} de servicio`),
+      conKm ? h('p', {}, `🚗 ${L.formatoKM(km)}\u00a0km facturables`) : null,
+      h('p', {}, `${entradas} ${entradas === 1 ? 'entrada' : 'entradas'} · ${fotosT} ${fotosT === 1 ? 'foto' : 'fotos'}`)));
+  }
+  main.append(h('p', { class: 'sub' }, 'Incluye los expedientes que has abierto en este móvil (últimos 30 días) y lo pendiente de subir. Lo hecho solo desde el PC no aparece hasta que abras ese expediente aquí.'));
+};
 
 // ---------------------------------------------------------------- fichas guardadas en el móvil (RGPD)
 // Solo se guarda en el móvil lo necesario: las fichas que llevan más de 30 días sin abrirse se borran solas

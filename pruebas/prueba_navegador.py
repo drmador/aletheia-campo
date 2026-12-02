@@ -1,5 +1,6 @@
 # Prueba completa en navegador con OneDrive SIMULADO y datos INVENTADOS.
 #   python3 pruebas/prueba_navegador.py
+from datetime import datetime, timedelta
 import base64, json, re, sys, time, threading, http.server, functools, os, io
 from urllib.parse import urlparse, parse_qs, unquote
 from playwright.sync_api import sync_playwright
@@ -135,7 +136,10 @@ with sync_playwright() as pw:
     pag = ctx.new_page()
     pag.on('pageerror', lambda e: errores.append(str(e)))
     pag.on('console', lambda m: m.type == 'error' and '404 (Not Found)' not in m.text and '409 (Conflict)' not in m.text and errores.append(m.text))
-    ctx.route('**/js/config.js', lambda r: r.fulfill(content_type='text/javascript', headers={'Cache-Control': 'no-store'}, body=open(os.path.join(RAIZ, 'js/config.js')).read().replace('PEGAR_AQUI_EL_ID_DE_CLIENTE', '00000000-0000-0000-0000-000000000000').replace("CUENTA_ID: '',", f"CUENTA_ID: '{CUENTA_PRUEBA}',")))
+    def config_js(r):
+        txt = open(os.path.join(RAIZ, 'js/config.js')).read().replace('PEGAR_AQUI_EL_ID_DE_CLIENTE', '00000000-0000-0000-0000-000000000000')
+        r.fulfill(content_type='text/javascript', headers={'Cache-Control': 'no-store'}, body=re.sub(r"CUENTA_ID: '[^']*',", f"CUENTA_ID: '{CUENTA_PRUEBA}',", txt))
+    ctx.route('**/js/config.js', config_js)
     ctx.route('https://subida.example/**', subida)
     # Red simulada: window.__tipoRed = 'wifi' | 'cellular'
     ctx.add_init_script("Object.defineProperty(navigator, 'connection', { configurable: true, get() { return { get type() { return window.__tipoRed || 'wifi'; }, addEventListener() {} }; } });")
@@ -660,6 +664,14 @@ with sync_playwright() as pw:
     pag.get_by_text('Grabando con marca de tiempo…').wait_for()
     pag.wait_for_timeout(2600)
     foto('28-grabando-con-marca.png')
+    # Pantalla negra: tapa todo, sigue grabando y un toque la quita
+    pag.get_by_role('button', name='🌑').click()
+    pag.locator('.capa-negra').wait_for()
+    pag.wait_for_timeout(1200)
+    assert 'toca para volver' in pag.locator('.capa-negra').inner_text() and '●' in pag.locator('.capa-negra').inner_text()
+    foto('31-pantalla-negra.png')
+    pag.locator('.capa-negra').click()
+    pag.wait_for_selector('.capa-negra', state='detached')
     pag.get_by_role('button', name='■ Parar y guardar').click()
     pag.get_by_text('con marca de tiempo', exact=False).first.wait_for(timeout=15000)
     pag.get_by_text('Guardar entrada').click()
@@ -673,6 +685,74 @@ with sync_playwright() as pw:
     assert vm['VIDEOS'][0]['sha256'] == hashlib.sha256(datos_vm).hexdigest()
     ruta_vm = os.path.join(CAPTURAS, os.path.basename(vm['VIDEOS'][0]['ruta'])); open(ruta_vm, 'wb').write(datos_vm)
     print('Vídeo con marca:', vm['VIDEOS'][0]['ruta'], len(datos_vm), 'bytes')
+
+    # --- Foto con marca de tiempo: dos fotos en la misma entrada, con "marca": true ---
+    pag.get_by_text('＋ Nueva entrada').click()
+    pag.get_by_placeholder('Qué ha pasado…').fill('Foto con marca (inventada).')
+    pag.get_by_text('📸 Foto con marca').click()
+    pag.get_by_role('button', name='📸 Hacer foto').wait_for()
+    pag.wait_for_function("!document.querySelector('.capa-grabadora .peligro').disabled")
+    pag.get_by_role('button', name='📸 Hacer foto').click()
+    pag.get_by_role('button', name='Listo (1)').wait_for()
+    pag.get_by_role('button', name='📸 Hacer foto').click()
+    pag.get_by_role('button', name='Listo (2)').wait_for()
+    foto('32-foto-con-marca.png')
+    pag.get_by_role('button', name='Listo (2)').click()
+    pag.wait_for_selector('.capa-grabadora', state='detached')
+    assert pag.locator('.rejilla.grande .mini').count() == 2
+    pag.get_by_text('Guardar entrada').click()
+    fm = None
+    for _ in range(160):
+        fm = next((e for e in json.loads(archivos[json_ruta])['valores']['HISTORIAL'] if e.get('TEXTO') == 'Foto con marca (inventada).'), None)
+        if fm: break
+        pag.wait_for_timeout(250)
+    assert fm and len(fm['FOTOS']) == 2 and all(f.get('marca') is True and f['ruta'].endswith('_marca.jpg') for f in fm['FOTOS']), fm
+    datos_fm = archivos[f"{carpeta_exp}/{fm['FOTOS'][0]['ruta']}"]
+    assert datos_fm[:3] == b'\xff\xd8\xff' and fm['FOTOS'][0]['sha256'] == hashlib.sha256(datos_fm).hexdigest()
+    open(os.path.join(CAPTURAS, '33-foto-con-marca.jpg'), 'wb').write(datos_fm)
+    print('Foto con marca:', fm['FOTOS'][0]['ruta'], len(datos_fm), 'bytes')
+
+    # --- Buscar en el historial ---
+    pag.locator('.buscar-historial').wait_for()
+    total_ent = pag.locator('article.entrada').count()
+    pag.locator('.buscar-historial').fill('foto con MARCA')
+    visibles = pag.locator('article.entrada:visible')
+    assert visibles.count() == 1 and 'Foto con marca' in visibles.first.inner_text(), visibles.count()
+    pag.get_by_text(f'1 de {total_ent} entradas').wait_for()
+    foto('34-buscar-historial.png')
+    pag.locator('.buscar-historial').fill('')
+    assert pag.locator('article.entrada:visible').count() == total_ent
+
+    # --- Servicio sin cerrar (0441: inicio de hace 2 días sin fin) ---
+    hace2 = datetime.now() - timedelta(days=2)
+    r41 = f'{E}/0441 - EDP0151 - Bruno Inventado/Información 0441.json'
+    f41 = json.loads(archivos[r41])
+    f41['valores'].setdefault('HISTORIAL', []).append({'FECHA': hace2.strftime('%d/%m/%Y'), 'HORA': '08:00', 'LUGAR': 'Calle Inventada 1', 'TEXTO': 'Se inicia servicio.', 'FOTOS': [], 'KM': '1000'})
+    archivos[r41] = json.dumps(f41, indent=4, ensure_ascii=False).encode()
+    pag.get_by_label('Atrás').click()
+    pag.locator('.lista li', has_text='0441').click()
+    pag.get_by_text('sigue abierto', exact=False).wait_for()
+    foto('35-servicio-sin-cerrar.png')
+    pag.get_by_role('button', name='■ Poner el fin de servicio').click()
+    pag.get_by_text('Servicio sin cerrar: pon la fecha y la hora', exact=False).wait_for()
+    pag.get_by_label('Atrás').click()
+    pag.get_by_label('Atrás').click()
+    pag.get_by_text('0441: servicio sin cerrar').wait_for()
+    foto('36-aviso-directorio.png')
+
+    # --- Mi día ---
+    pag.get_by_label('Mi día').click()
+    pag.locator('header h1', has_text='Mi día').wait_for()
+    pag.locator('.fila-dia', has_text='0440').wait_for()
+    pag.get_by_text('Total del día').wait_for()
+    foto('37-mi-dia.png')
+    pag.get_by_label('Día anterior').click(); pag.get_by_label('Día anterior').click()
+    pag.locator('.fila-dia', has_text='0441').wait_for()
+    assert pag.locator('.fila-dia', has_text='0440').count() == 0
+    pag.get_by_label('Atrás').click()
+    pag.locator('header h1', has_text='Expedientes').wait_for()
+    pag.locator('.lista li', has_text='0440').click()
+    pag.locator('header h1', has_text='0440').wait_for()
 
     # --- Atajo del icono: ?accion=entrada → directo a «Nueva entrada» del último expediente ---
     # Versión nueva publicada: se avisa en el expediente, pero no a mitad de una entrada
