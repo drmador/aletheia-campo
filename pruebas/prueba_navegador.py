@@ -754,6 +754,54 @@ with sync_playwright() as pw:
     pag.locator('.lista li', has_text='0440').click()
     pag.locator('header h1', has_text='0440').wait_for()
 
+    # --- Vehículo identificado en campo: uno nuevo y otro que ya estaba en la ficha ---
+    def foto_marca():
+        pag.get_by_text('📸 Foto con marca').click()
+        pag.wait_for_function("document.querySelector('.capa-grabadora .peligro') && !document.querySelector('.capa-grabadora .peligro').disabled")
+        pag.get_by_role('button', name='📸 Hacer foto').click()
+        pag.get_by_role('button', name='Listo (1)').click()
+        pag.wait_for_selector('.capa-grabadora', state='detached')
+    def esperar_entrada(cond):
+        for _ in range(160):
+            e = next((x for x in json.loads(archivos[json_ruta])['valores']['HISTORIAL'] if cond(x)), None)
+            if e: return e
+            pag.wait_for_timeout(250)
+        raise AssertionError('no llegó la entrada')
+    pag.get_by_role('button', name='🚗 Vehículo identificado').click()
+    pag.locator('header h1', has_text='Vehículo identificado').wait_for()
+    pag.locator('.campo-matricula').fill('9876bcd')
+    pag.get_by_placeholder('Ej. Seat').fill('Renault')
+    pag.get_by_placeholder('Ej. León').fill('Clio')
+    pag.get_by_placeholder('Ej. gris').fill('blanco')
+    assert pag.locator('.campo-matricula').input_value() == '9876 BCD'
+    pag.get_by_text('Vehículo nuevo: el PC podrá pasarlo', exact=False).wait_for()
+    pag.get_by_placeholder('Dónde estaba', exact=False).fill('Aparcado frente al portal (inventado).')
+    foto_marca()
+    foto('38-vehiculo-identificado.png')
+    pag.get_by_text('Guardar entrada').click()
+    vn = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('MATRICULA') == '9876 BCD')
+    assert vn['VEHICULO'] == {'MATRICULA': '9876 BCD', 'MARCA': 'Renault', 'MODELO': 'Clio', 'COLOR': 'blanco', 'ORIGEN': 'nuevo'}, vn['VEHICULO']
+    assert vn['TEXTO'] == 'Vehículo identificado: 9876 BCD · Renault Clio · blanco. Aparcado frente al portal (inventado).', vn['TEXTO']
+    assert len(vn['FOTOS']) == 1 and vn['ordenador'] == 'Móvil'
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.get_by_text('Identificados en campo', exact=False).wait_for(timeout=15000)
+    pag.locator('.vehiculo-campo', has_text='9876 BCD').wait_for()
+    # Completar el que ya estaba en la ficha (0000XXX)
+    pag.locator('section.tarjeta', has_text='0000XXX').get_by_role('button', name='＋ Añadir fotos o datos de este vehículo').click()
+    pag.locator('header h1', has_text='Vehículo identificado').wait_for()
+    assert pag.locator('.campo-matricula').input_value() == '0000XXX'
+    pag.get_by_text('Este vehículo ya está en la ficha', exact=False).wait_for()
+    assert pag.get_by_placeholder('Ej. Seat').input_value() == 'Marca X'
+    foto_marca()
+    pag.get_by_text('Guardar entrada').click()
+    vf = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('ORIGEN') == 'ficha')
+    assert vf['VEHICULO']['MATRICULA'] == '0000XXX' and vf['TEXTO'].startswith('Vehículo de la ficha visto: 0000XXX · Marca X Modelo Y · Gris.'), vf
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.locator('section.tarjeta', has_text='0000XXX').get_by_text('Visto en campo (1)').wait_for(timeout=15000)
+    foto('39-vehiculos-campo.png')
+    pag.get_by_role('tab', name='Historial').click()
+    print('Vehículos de campo:', vn['VEHICULO']['MATRICULA'], vf['VEHICULO']['ORIGEN'])
+
     # --- Atajo del icono: ?accion=entrada → directo a «Nueva entrada» del último expediente ---
     # Versión nueva publicada: se avisa en el expediente, pero no a mitad de una entrada
     ctx.route('**/version.json', lambda r: r.fulfill(status=200, body='{"version": "9.9.9"}', headers={'Content-Type': 'application/json'}))

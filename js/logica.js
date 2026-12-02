@@ -111,8 +111,44 @@ export function normalizarEntrada(e) {
   // Trayecto despacho ↔ servicio (solo para facturar: el PC no lo imprime)
   const tr = tipoTrayecto(e);
   if (tr && limpiaTexto(e.TRAYECTO)) out.TRAYECTO = tr;
-  if (out.AUDIO || out.KM || out.TRAYECTO) out.ordenador = 'Móvil';
+  // Vehículo identificado en campo: el PC lo puede pasar a «Vehículos» de la ficha
+  const veh = datosVehiculo(e.VEHICULO);
+  if (veh) out.VEHICULO = veh;
+  if (out.AUDIO || out.KM || out.TRAYECTO || out.VEHICULO) out.ordenador = 'Móvil';
   return out;
+}
+
+// ---------- Vehículos identificados en campo ----------
+/** «1234bcd», «1234-BCD» → «1234 BCD». Otras matrículas: en mayúsculas y con un solo espacio. */
+export function normalizarMatricula(m) {
+  const t = limpiaTexto(m).toUpperCase().replace(/\s+/g, ' ').trim();
+  const es = t.match(/^(\d{4})\s*-?\s*([A-Z]{3})$/);
+  return es ? `${es[1]} ${es[2]}` : t;
+}
+export const claveMatricula = (m) => limpiaTexto(m).toUpperCase().replace(/[\s-]/g, '');
+/** VEHICULO de una entrada: { MATRICULA, MARCA, MODELO, COLOR, ORIGEN: 'nuevo' | 'ficha' } sin campos vacíos, o null. */
+export function datosVehiculo(v) {
+  if (!v || typeof v !== 'object') return null;
+  const out = {};
+  // Si es de la ficha se respeta como está escrita allí; si es nueva, «1234 BCD»
+  const mat = v.ORIGEN === 'ficha' ? limpiaTexto(v.MATRICULA).trim().toUpperCase() : normalizarMatricula(v.MATRICULA);
+  if (mat) out.MATRICULA = mat;
+  for (const k of ['MARCA', 'MODELO', 'COLOR']) { const x = limpiaTexto(v[k]).replace(/\s+/g, ' ').trim(); if (x) out[k] = x; }
+  if (!Object.keys(out).length) return null;
+  out.ORIGEN = v.ORIGEN === 'ficha' ? 'ficha' : 'nuevo';
+  return out;
+}
+/** Texto legible de la entrada (para que el informe del PC lo muestre aunque no conozca VEHICULO). */
+export function textoVehiculo(v, nota = '') {
+  const d = datosVehiculo(v);
+  if (!d) return limpiaTexto(nota);
+  const partes = [d.MATRICULA, [d.MARCA, d.MODELO].filter(Boolean).join(' '), d.COLOR].filter(Boolean).join(' · ');
+  const base = `${d.ORIGEN === 'ficha' ? 'Vehículo de la ficha visto' : 'Vehículo identificado'}: ${partes}.`;
+  return [base, limpiaTexto(nota)].filter(Boolean).join(' ');
+}
+/** Entradas del historial con vehículo identificado: [{ veh, entrada }], de la más antigua a la más nueva. */
+export function vehiculosDelHistorial(historial) {
+  return (Array.isArray(historial) ? historial : []).map((e) => ({ veh: datosVehiculo(e?.VEHICULO), entrada: e })).filter((x) => x.veh);
 }
 
 // ---------- Lo que el PC manda: entradas ya presentes y entradas descartadas ----------
@@ -265,7 +301,7 @@ export function matriculasDeFicha(valores) {
     const mat = limpiaTexto(v?.MATRICULA).toUpperCase();
     if (!mat || !nueva(mat)) return [];
     const det = [[v.MARCA, v.MODELO].map(limpiaTexto).filter(Boolean).join(' '), limpiaTexto(v.COLOR)].filter(Boolean).join(' · ');
-    return [{ matricula: mat, detalle: det }];
+    return [{ matricula: mat, detalle: det, marca: limpiaTexto(v.MARCA), modelo: limpiaTexto(v.MODELO), color: limpiaTexto(v.COLOR) }];
   });
   const ajenas = (Array.isArray(valores?.OTROS_FAMILIARES) ? valores.OTROS_FAMILIARES : []).flatMap((p) => {
     const txt = limpiaTexto(p?.VEHICULO);
@@ -277,7 +313,13 @@ export function matriculasDeFicha(valores) {
     const resto = m ? limpiaTexto(txt.replace(m[1], ' ')).replace(/\s+/g, ' ').replace(/^[\s,·-]+|[\s,·-]+$/g, '') : '';
     return [{ matricula: mat, detalle: resto, de: quien || 'familiar' }];
   });
-  return [...propias, ...ajenas];
+  // Los identificados en campo (desde el móvil) que aún no están en «Vehículos»
+  const campo = [];
+  for (const { veh } of vehiculosDelHistorial(valores?.HISTORIAL).reverse()) {
+    if (!veh.MATRICULA || !nueva(veh.MATRICULA)) continue;
+    campo.push({ matricula: veh.MATRICULA, detalle: [[veh.MARCA, veh.MODELO].filter(Boolean).join(' '), veh.COLOR].filter(Boolean).join(' · '), de: 'identificado en campo', marca: veh.MARCA, modelo: veh.MODELO, color: veh.COLOR });
+  }
+  return [...propias, ...campo, ...ajenas];
 }
 
 /** Inserta `trozo` en `texto` en la posición `pos`, con un espacio delante y detrás si hace falta. */

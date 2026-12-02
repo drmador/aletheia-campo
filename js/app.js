@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa } from './vistas.js';
 
-const VERSION_APP = '1.20.0';
+const VERSION_APP = '1.21.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -612,7 +612,9 @@ vistas.expediente = async ({ carpeta, pestana = 'historial' }) => {
     if (pestana === 'pdf') return cuerpo.replaceChildren(vistaPdf(carpeta));
     if (!v) return cuerpo.replaceChildren(h('p', { class: 'vacio' }, enLinea() ? 'Cargando ficha…' : 'Esta ficha no está guardada en el móvil. Ábrela una vez con conexión.'));
     if (pestana === 'datos') cuerpo.replaceChildren(...[vistaDatos(v, (fotos) => rejillaFotos(carpeta, fotos), abrirPdf)].flat());
-    if (pestana === 'vehiculos') cuerpo.replaceChildren(...[vistaVehiculos(v, (fotos) => rejillaFotos(carpeta, fotos), abrirPdf)].flat());
+    if (pestana === 'vehiculos') cuerpo.replaceChildren(
+      h('button', { class: 'boton ancho', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'vehiculo' }) }, '🚗 Añadir vehículo identificado'),
+      ...[vistaVehiculos(v, (fotos) => rejillaFotos(carpeta, fotos), abrirPdf, { alCompletar: (mat) => ir('nuevaEntrada', { carpeta, tipo: 'vehiculo', matricula: mat }) })].flat());
     if (pestana === 'propiedades') cuerpo.replaceChildren(...[vistaPropiedades(v, (fotos) => rejillaFotos(carpeta, fotos))].flat());
     if (pestana === 'fotos') {
       const fotos = L.recogerFotos(v, null, NOMBRES_CAMPOS); // todas las fotos de la ficha (también las de datos nuevos del PC)
@@ -726,6 +728,8 @@ async function vistaHistorial(carpeta, valores) {
   out.push(h('div', { class: 'botones' },
     h('button', { class: 'boton', onclick: () => ir('nuevaEntrada', { carpeta }) }, '＋ Nueva entrada'),
     h('button', { class: 'boton grabar', onclick: () => ir('notaVoz', { carpeta }) }, '🎙 Nota de voz')),
+  h('div', { class: 'botones servicio' },
+    h('button', { class: 'boton sec ancho', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'vehiculo' }) }, '🚗 Vehículo identificado')),
   h('div', { class: 'botones servicio' },
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'salida' }) }, '🏢 Salida del despacho'),
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'inicio' }) }, '▶ Inicio de servicio')),
@@ -930,18 +934,19 @@ const RAPIDAS = {
   llegada: { titulo: '🏢 Llegada al despacho', texto: 'Llegada al despacho.', trayecto: 'llegada' },
 };
 
-vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false }) => {
+vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '' }) => {
   const ahora = new Date();
   const fotos = [];
   const rapida = RAPIDAS[tipo] || null;
-  const main = pantalla(rapida ? rapida.titulo : 'Nueva entrada', { atras: true });
+  const esVehiculo = tipo === 'vehiculo';
+  const main = pantalla(rapida ? rapida.titulo : esVehiculo ? '🚗 Vehículo identificado' : 'Nueva entrada', { atras: true });
   const km = h('input', { inputMode: 'numeric', type: 'text', placeholder: 'Ej. 84120', autocomplete: 'off', enterKeyHint: 'done', class: 'km' });
   const fecha = h('input', { inputMode: 'numeric', value: L.fechaES(ahora), placeholder: 'dd/mm/aaaa' });
   const hora = h('input', { inputMode: 'numeric', value: L.horaES(ahora), placeholder: 'hh:mm' });
   const lugar = h('input', { placeholder: 'Calle, número, localidad' });
   const notaGps = h('div', { class: 'sub' });
   let gpsActual = null; // coordenadas de esta entrada (se guardan aparte, en GPS)
-  const texto = h('textarea', { placeholder: 'Qué ha pasado…', value: rapida ? rapida.texto : '' });
+  const texto = h('textarea', { placeholder: esVehiculo ? 'Dónde estaba, quién lo conducía, etc. (opcional)' : 'Qué ha pasado…', value: rapida ? rapida.texto : '' });
   const textoInicial = texto.value;
   const rejilla = h('div', { class: 'rejilla grande' });
   const camara = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
@@ -1039,7 +1044,9 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false }) => {
     const k = conKm ? L.limpiarKM(km.value) : { km: '' };
     if (k.error) { km.focus(); return estado(main, k.error, 'error'); }
     // Basta con texto, con una foto o con los km (ya no hace falta poner un punto)
-    if (!texto.value.trim() && !fotos.length && !videos.length && !k.km) return estado(main, 'Escribe una descripción o añade una foto.', 'error');
+    const veh = esVehiculo ? L.datosVehiculo(leerVehiculo()) : null;
+    if (esVehiculo && !veh?.MATRICULA && !veh?.MARCA && !veh?.MODELO && !fotos.length) return estado(main, 'Pon al menos la matrícula, la marca o el modelo, o añade una foto.', 'error');
+    if (!esVehiculo && !texto.value.trim() && !fotos.length && !videos.length && !k.km) return estado(main, 'Escribe una descripción o añade una foto.', 'error');
     guardar.disabled = true;
     // Huella digital de cada foto y vídeo, aquí, en el móvil, antes de subir nada
     const total = [...fotos, ...videos].reduce((s, f) => s + f.blob.size, 0) || 1;
@@ -1054,7 +1061,7 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false }) => {
       driveId: carpeta.driveId, carpetaId: carpeta.id, numero: carpeta.numero, investigado: carpeta.investigado,
       fichaId: cacheFicha?.fichaId || null,
       expNumero: String(cacheFicha?.obj?.valores?.EXP_NUMERO ?? '').trim() || null,
-      entrada: { FECHA: F, HORA: Hh, LUGAR: lugar.value.trim(), ...(gpsActual ? { GPS: gpsActual } : {}), TEXTO: texto.value.trim(), ...(k.km ? { KM: k.km } : {}), ...(rapida?.trayecto ? { TRAYECTO: rapida.trayecto } : {}) },
+      entrada: { FECHA: F, HORA: Hh, LUGAR: lugar.value.trim(), ...(gpsActual ? { GPS: gpsActual } : {}), TEXTO: veh ? L.textoVehiculo(veh, texto.value.trim()) : texto.value.trim(), ...(k.km ? { KM: k.km } : {}), ...(rapida?.trayecto ? { TRAYECTO: rapida.trayecto } : {}), ...(veh ? { VEHICULO: veh } : {}) },
       fotos: fotos.map((f) => ({ nombre: f.nombre, blob: f.blob, pie: f.pie.trim(), sha256: f.sha256, ...(f.marca ? { marca: true } : {}) })),
       videos: videos.map((v) => ({ nombre: v.nombre, blob: v.blob, pie: v.pie.trim(), sha256: v.sha256, ...(v.marca ? { marca: true } : {}) })),
     });
@@ -1073,7 +1080,35 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false }) => {
   // Matrículas de los vehículos de la ficha: un toque las escribe en la descripción
   const fichaGuardada = await cache.get('ficha:' + carpeta.id);
   const mats = L.matriculasDeFicha(fichaGuardada?.obj?.valores);
-  const filaMatriculas = mats.length ? [h('div', { class: 'matriculas' },
+  // --- Vehículo identificado: matrícula, marca, modelo y color (y si es uno de la ficha, se marca como tal)
+  const vMat = h('input', { placeholder: 'Ej. 1234 BCD', autocomplete: 'off', autocapitalize: 'characters', class: 'campo-matricula' });
+  const vMarca = h('input', { placeholder: 'Ej. Seat', autocomplete: 'off' });
+  const vModelo = h('input', { placeholder: 'Ej. León', autocomplete: 'off' });
+  const vColor = h('input', { placeholder: 'Ej. gris', autocomplete: 'off' });
+  const notaOrigen = h('div', { class: 'sub' });
+  // Matrícula tal como está escrita en «Vehículos» de la ficha (para que el PC la reconozca igual), o null
+  const deLaFicha = (m) => (Array.isArray(fichaGuardada?.obj?.valores?.DETALLE_VEHICULOS) ? fichaGuardada.obj.valores.DETALLE_VEHICULOS : [])
+    .map((v) => String(v?.MATRICULA ?? '').trim()).find((x) => x && L.claveMatricula(x) === L.claveMatricula(m)) || null;
+  const pintarOrigen = () => {
+    const m = vMat.value.trim();
+    notaOrigen.textContent = !m ? '' : deLaFicha(m) ? '✓ Este vehículo ya está en la ficha: se añadirá como información y fotos nuevas de ese vehículo.' : 'Vehículo nuevo: el PC podrá pasarlo a «Vehículos» de la ficha.';
+  };
+  vMat.addEventListener('input', pintarOrigen);
+  vMat.addEventListener('blur', () => { vMat.value = deLaFicha(vMat.value) || L.normalizarMatricula(vMat.value); pintarOrigen(); });
+  const leerVehiculo = () => {
+    const f = vMat.value.trim() ? deLaFicha(vMat.value) : null;
+    return { MATRICULA: f || vMat.value, MARCA: vMarca.value, MODELO: vModelo.value, COLOR: vColor.value, ORIGEN: f ? 'ficha' : 'nuevo' };
+  };
+  const rellenar = (m) => { vMat.value = m.matricula; vMarca.value = m.marca || ''; vModelo.value = m.modelo || ''; vColor.value = m.color || ''; pintarOrigen(); };
+  if (esVehiculo && matricula) { const m = mats.find((x) => L.claveMatricula(x.matricula) === L.claveMatricula(matricula)); rellenar(m || { matricula }); }
+  const bloqueVehiculo = esVehiculo ? [
+    mats.length ? h('div', { class: 'matriculas' }, h('span', { class: 'sub' }, '¿Es uno que ya tienes? Tócalo para completarlo:'),
+      h('div', { class: 'chips' }, mats.map((m) => h('button', { type: 'button', class: 'chip-mat', onclick: () => rellenar(m) },
+        h('span', { class: 'matricula' }, m.matricula), m.detalle ? h('span', { class: 'sub' }, ' ' + m.detalle) : null, m.de ? h('span', { class: 'sub de' }, ' (' + m.de + ')') : null)))) : null,
+    h('label', {}, 'Matrícula'), vMat, notaOrigen,
+    h('div', { class: 'fila2' }, h('div', {}, h('label', {}, 'Marca'), vMarca), h('div', {}, h('label', {}, 'Modelo'), vModelo)),
+    h('label', {}, 'Color'), vColor, h('p')].filter(Boolean) : [];
+  const filaMatriculas = !esVehiculo && mats.length ? [h('div', { class: 'matriculas' },
     h('span', { class: 'sub' }, 'Vehículos de la ficha (toca para escribir la matrícula):'),
     h('div', { class: 'chips' }, mats.map((m) => h('button', { type: 'button', class: 'chip-mat', onclick: () => {
       const pos = document.activeElement === texto ? texto.selectionStart : (ultimaPos ?? texto.value.length);
@@ -1091,9 +1126,10 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false }) => {
     h('label', {}, 'Lugar'), lugar,
     h('div', { class: 'botones' }, h('button', { class: 'boton sec', type: 'button', onclick: gps }, '📍 Ubicación actual')),
     notaGps, h('p'),
-    h('label', {}, rapida ? 'Descripción (puedes añadir más texto)' : 'Descripción'), texto,
+    ...bloqueVehiculo,
+    h('label', {}, rapida ? 'Descripción (puedes añadir más texto)' : esVehiculo ? 'Notas (opcional)' : 'Descripción'), texto,
     ...filaMatriculas,
-    ...(rapida ? [] : campoKm),
+    ...(rapida || esVehiculo ? [] : campoKm), // en «Vehículo identificado» no: se confundiría con los km de ese coche
     h('label', {}, 'Fotos'),
     h('div', { class: 'botones' },
       h('button', { class: 'boton sec', type: 'button', onclick: () => camara.click() }, '📷 Cámara'),

@@ -478,11 +478,12 @@ await prueba('servicio abierto: inicio sin fin (hoy o ayer); se cierra con el fi
   assert.equal(L.servicioAbierto([ini, finMismoMinuto], hoy), null, 'a igual hora, vale el último añadido');
 });
 await prueba('matrículas de la ficha, sin repetir, y se insertan con espacios', () => {
-  const m = L.matriculasDeFicha({ DETALLE_VEHICULOS: [{ MARCA: 'Marca X', MODELO: 'Modelo Y', MATRICULA: '0000xxx', COLOR: 'Gris' }, { MATRICULA: '0000 XXX' }, { MARCA: 'Sin matrícula' }, { MATRICULA: '1111YYY' }] });
+  const base = (xs) => xs.map(({ matricula, detalle, de }) => (de ? { matricula, detalle, de } : { matricula, detalle }));
+  const m = base(L.matriculasDeFicha({ DETALLE_VEHICULOS: [{ MARCA: 'Marca X', MODELO: 'Modelo Y', MATRICULA: '0000xxx', COLOR: 'Gris' }, { MATRICULA: '0000 XXX' }, { MARCA: 'Sin matrícula' }, { MATRICULA: '1111YYY' }] }));
   assert.deepEqual(m, [{ matricula: '0000XXX', detalle: 'Marca X Modelo Y · Gris' }, { matricula: '1111YYY', detalle: '' }]);
   assert.deepEqual(L.matriculasDeFicha({}), []);
-  const conFam = L.matriculasDeFicha({ DETALLE_VEHICULOS: [{ MATRICULA: '0000XXX' }],
-    OTROS_FAMILIARES: [{ RELACION: 'Hermana', NOMBRE: 'Berta', VEHICULO: 'Seat Ibiza 1234 BCD gris' }, { RELACION: 'Padre', VEHICULO: '0000 xxx' }, { NOMBRE: 'Sin coche', VEHICULO: '' }, { RELACION: 'Amigo/a', VEHICULO: 'Moto roja' }] });
+  const conFam = base(L.matriculasDeFicha({ DETALLE_VEHICULOS: [{ MATRICULA: '0000XXX' }],
+    OTROS_FAMILIARES: [{ RELACION: 'Hermana', NOMBRE: 'Berta', VEHICULO: 'Seat Ibiza 1234 BCD gris' }, { RELACION: 'Padre', VEHICULO: '0000 xxx' }, { NOMBRE: 'Sin coche', VEHICULO: '' }, { RELACION: 'Amigo/a', VEHICULO: 'Moto roja' }] }));
   assert.deepEqual(conFam, [{ matricula: '0000XXX', detalle: '' }, { matricula: '1234 BCD', detalle: 'Seat Ibiza gris', de: 'Hermana · Berta' }, { matricula: 'MOTO ROJA', detalle: '', de: 'Amigo/a' }]);
   assert.equal(L.insertarEnTexto('Sube al vehículo', 16, '0000XXX').texto, 'Sube al vehículo 0000XXX ');
   assert.equal(L.insertarEnTexto('Sube al  y se va', 8, '0000XXX').texto, 'Sube al 0000XXX y se va');
@@ -608,6 +609,23 @@ await prueba('servicio sin cerrar, buscar en el historial y fotos con marca', ()
   assert.ok(L.coincideBusqueda(e, '  '));
   const n = L.normalizarEntrada({ FECHA: '02/12/2026', HORA: '10:15', TEXTO: 'x', FOTOS: [{ ruta: 'Imagenes/Aportaciones/a_marca.jpg', pie: '', marca: true }, { ruta: 'b.jpg', pie: '' }] });
   assert.deepEqual(n.FOTOS, [{ ruta: 'Imagenes/Aportaciones/a_marca.jpg', pie: '', marca: true }, { ruta: 'b.jpg', pie: '' }]);
+});
+
+await prueba('vehículos identificados en campo', () => {
+  assert.equal(L.normalizarMatricula(' 1234-bcd '), '1234 BCD');
+  assert.equal(L.normalizarMatricula('pO-1234-ab'), 'PO-1234-AB');
+  assert.equal(L.datosVehiculo({ MARCA: '  ', MATRICULA: '' }), null);
+  assert.deepEqual(L.datosVehiculo({ MATRICULA: '1234bcd', MARCA: ' Seat ', ORIGEN: 'raro' }), { MATRICULA: '1234 BCD', MARCA: 'Seat', ORIGEN: 'nuevo' });
+  assert.equal(L.textoVehiculo({ MATRICULA: '1234 BCD', MARCA: 'Seat', MODELO: 'León', COLOR: 'gris', ORIGEN: 'ficha' }, 'En doble fila.'), 'Vehículo de la ficha visto: 1234 BCD · Seat León · gris. En doble fila.');
+  const n = L.normalizarEntrada({ FECHA: '02/12/2026', HORA: '10:00', TEXTO: 't', VEHICULO: { MATRICULA: '9876bcd', MODELO: 'Clio' } });
+  assert.deepEqual(Object.keys(n), ['FECHA', 'HORA', 'LUGAR', 'TEXTO', 'FOTOS', 'VEHICULO', 'ordenador']);
+  const valores = { DETALLE_VEHICULOS: [{ MATRICULA: '1234 BCD', MARCA: 'Seat' }], HISTORIAL: [
+    { FECHA: '01/12/2026', HORA: '10:00', TEXTO: 'a', VEHICULO: { MATRICULA: '1234BCD', ORIGEN: 'ficha' } },
+    { FECHA: '02/12/2026', HORA: '10:00', TEXTO: 'b', VEHICULO: { MATRICULA: '9876 BCD', MARCA: 'Renault', MODELO: 'Clio', ORIGEN: 'nuevo' } }] };
+  const m = L.matriculasDeFicha(valores);
+  assert.deepEqual(m.map((x) => [x.matricula, x.de || '']), [['1234 BCD', ''], ['9876 BCD', 'identificado en campo']]);
+  assert.equal(m[1].marca, 'Renault');
+  assert.equal(L.vehiculosDelHistorial(valores.HISTORIAL).length, 2);
 });
 
 console.log(`\n${ok} pruebas superadas.`);

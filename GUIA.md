@@ -213,3 +213,10 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - **Servicio sin cerrar:** si un «Inicio de servicio» lleva más de 10 horas sin «Fin», sale un aviso naranja en el expediente y en la lista de expedientes, con un botón para poner el fin (corrige la fecha y la hora reales).
 - **📅 Mi día:** botón en la lista de expedientes. Resume una fecha (◀ ▶ para cambiar de día): servicios, horas, km facturables, entradas y fotos de cada expediente, con el total del día. Incluye los expedientes abiertos en el móvil en los últimos 30 días y lo pendiente de subir.
 - **🔎 Buscar en el historial:** encima de las entradas de cada expediente. Busca por texto, lugar, matrícula (con o sin espacio o guion), km, fecha o pie de foto.
+
+## Vehículo identificado (1.21)
+
+- **🚗 Vehículo identificado:** botón en el historial y en la pestaña **Vehículos**. Pones matrícula, marca, modelo y color, y añades fotos (cámara, galería o foto con marca). Las notas son opcionales.
+- **Si es uno que ya tienes**, tócalo en la lista de arriba (o pulsa «＋ Añadir fotos o datos de este vehículo» en su tarjeta): se rellenan sus datos y queda marcado como «ya está en la ficha».
+- Se guarda como una entrada del historial (con `VEHICULO` dentro), así que nunca se toca la parte de «Vehículos» de la ficha: lo pasa el programa del PC.
+- En la pestaña **Vehículos** verás, en cada vehículo, lo «Visto en campo», y aparte los «Identificados en campo» que aún no están en la ficha. Sus matrículas aparecen también en los botones de matrícula de «Nueva entrada».

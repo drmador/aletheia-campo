@@ -279,3 +279,10 @@ video.video { width: 100%; max-height: 260px; border-radius: 10px; background: #
 .nav-dia .boton { flex: 0 0 auto; min-width: 52px; }
 .fila-dia { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
 .total-dia p { margin: 4px 0; }
+
+/* 1.21: vehículos identificados en campo */
+.campo-matricula { text-transform: uppercase; font-weight: 600; letter-spacing: .04em; }
+.visto-campo { border-top: 1px dashed var(--borde, #ccd); padding-top: 8px; margin-top: 8px; }
+.titulo-campo { margin: 18px 0 8px; font-size: 1rem; }
+.vehiculo-campo { border-left: 4px solid #2f7d4f; }
+.etiqueta-campo { font-size: .75rem; font-weight: 500; opacity: .75; }
