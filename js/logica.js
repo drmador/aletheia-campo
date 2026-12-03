@@ -131,11 +131,16 @@ export function datosVehiculo(v) {
   if (!v || typeof v !== 'object') return null;
   const out = {};
   // Si es de la ficha se respeta como está escrita allí; si es nueva, «1234 BCD»
-  const mat = v.ORIGEN === 'ficha' ? limpiaTexto(v.MATRICULA).trim().toUpperCase() : normalizarMatricula(v.MATRICULA);
+  // (salvo que en la ficha no tuviera matrícula: entonces es una nueva y se escribe «1234 BCD»)
+  const mat = v.ORIGEN === 'ficha' && v.FICHA_DESC && claveMatricula(v.FICHA_DESC).startsWith(claveMatricula(v.MATRICULA)) && limpiaTexto(v.MATRICULA).trim()
+    ? limpiaTexto(v.MATRICULA).trim().toUpperCase() : v.ORIGEN === 'ficha' && !v.FICHA_DESC ? limpiaTexto(v.MATRICULA).trim().toUpperCase() : normalizarMatricula(v.MATRICULA);
   if (mat) out.MATRICULA = mat;
   for (const k of ['MARCA', 'MODELO', 'COLOR']) { const x = limpiaTexto(v[k]).replace(/\s+/g, ' ').trim(); if (x) out[k] = x; }
   if (!Object.keys(out).length) return null;
   out.ORIGEN = v.ORIGEN === 'ficha' ? 'ficha' : 'nuevo';
+  // De la ficha: en qué posición de «Vehículos» estaba y cómo era (sirve sobre todo si no tenía matrícula)
+  if (out.ORIGEN === 'ficha' && Number.isInteger(Number(v.FICHA_POS)) && Number(v.FICHA_POS) > 0) out.FICHA_POS = Number(v.FICHA_POS);
+  if (out.ORIGEN === 'ficha' && limpiaTexto(v.FICHA_DESC).trim()) out.FICHA_DESC = limpiaTexto(v.FICHA_DESC).trim();
   return out;
 }
 /** Texto legible de la entrada (para que el informe del PC lo muestre aunque no conozca VEHICULO). */
@@ -143,7 +148,12 @@ export function textoVehiculo(v, nota = '') {
   const d = datosVehiculo(v);
   if (!d) return limpiaTexto(nota);
   const partes = [d.MATRICULA, [d.MARCA, d.MODELO].filter(Boolean).join(' '), d.COLOR].filter(Boolean).join(' · ');
-  const base = `${d.ORIGEN === 'ficha' ? 'Vehículo de la ficha visto' : 'Vehículo identificado'}: ${partes}.`;
+  // ¿Era uno de la ficha que allí no tenía matrícula? (FICHA_DESC no empieza por su matrícula)
+  const sinMatEnFicha = d.ORIGEN === 'ficha' && d.FICHA_DESC && !(d.MATRICULA && claveMatricula(d.FICHA_DESC).startsWith(claveMatricula(d.MATRICULA)));
+  const base = d.ORIGEN !== 'ficha' ? `Vehículo identificado: ${partes}.`
+    : !sinMatEnFicha ? `Vehículo de la ficha visto: ${partes}.`
+    : d.MATRICULA ? `Vehículo de la ficha visto (${d.FICHA_DESC}, sin matrícula en la ficha): ${partes}.`
+    : `Vehículo de la ficha visto (sin matrícula): ${partes}.`;
   return [base, limpiaTexto(nota)].filter(Boolean).join(' ');
 }
 /** Entradas del historial con vehículo identificado: [{ veh, entrada }], de la más antigua a la más nueva. */

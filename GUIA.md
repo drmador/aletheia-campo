@@ -217,6 +217,6 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 ## Vehículo identificado (1.21)
 
 - **🚗 Vehículo identificado:** botón en el historial y en la pestaña **Vehículos**. Pones matrícula, marca, modelo y color, y añades fotos (cámara, galería o foto con marca). Las notas son opcionales.
-- **Si es uno que ya tienes**, tócalo en la lista de arriba (o pulsa «＋ Añadir fotos o datos de este vehículo» en su tarjeta): se rellenan sus datos y queda marcado como «ya está en la ficha».
+- **Si es uno que ya tienes**, tócalo en la lista de arriba (o pulsa «＋ Añadir fotos o datos de este vehículo» en su tarjeta): se rellenan sus datos y queda marcado como «ya está en la ficha». Funciona también con los vehículos de la ficha **sin matrícula**: si la descubres, escríbela y quedará como matrícula nueva de ese vehículo. «Empezar de cero» lo vuelve a dejar como vehículo nuevo.
 - Se guarda como una entrada del historial (con `VEHICULO` dentro), así que nunca se toca la parte de «Vehículos» de la ficha: lo pasa el programa del PC.
 - En la pestaña **Vehículos** verás, en cada vehículo, lo «Visto en campo», y aparte los «Identificados en campo» que aún no están en la ficha. Sus matrículas aparecen también en los botones de matrícula de «Nueva entrada».

@@ -790,7 +790,7 @@ with sync_playwright() as pw:
     pag.locator('section.tarjeta', has_text='0000XXX').get_by_role('button', name='＋ Añadir fotos o datos de este vehículo').click()
     pag.locator('header h1', has_text='Vehículo identificado').wait_for()
     assert pag.locator('.campo-matricula').input_value() == '0000XXX'
-    pag.get_by_text('Este vehículo ya está en la ficha', exact=False).wait_for()
+    pag.get_by_text('✓ Vehículo de la ficha (0000XXX)', exact=False).wait_for()
     assert pag.get_by_placeholder('Ej. Seat').input_value() == 'Marca X'
     foto_marca()
     pag.get_by_text('Guardar entrada').click()
@@ -801,6 +801,30 @@ with sync_playwright() as pw:
     foto('39-vehiculos-campo.png')
     pag.get_by_role('tab', name='Historial').click()
     print('Vehículos de campo:', vn['VEHICULO']['MATRICULA'], vf['VEHICULO']['ORIGEN'])
+
+    # Vehículo de la ficha SIN matrícula: también se puede completar (y ponerle la matrícula que se descubra)
+    f40 = json.loads(archivos[json_ruta])
+    f40['valores']['DETALLE_VEHICULOS'].append({'MARCA': 'Citroën', 'MODELO': 'C4', 'COLOR': 'Gris', 'OBSERVACIONES': 'Por confirmar (inventado).'})
+    archivos[json_ruta] = json.dumps(f40, indent=4, ensure_ascii=False).encode()
+    pag.get_by_label('Actualizar').click()
+    pag.get_by_role('tab', name='Vehículos').click()
+    tarjeta_sin = pag.locator('section.tarjeta', has_text='Sin matrícula')
+    tarjeta_sin.wait_for(timeout=15000)
+    tarjeta_sin.get_by_role('button', name='＋ Añadir fotos o datos de este vehículo').click()
+    pag.locator('header h1', has_text='Vehículo identificado').wait_for()
+    assert pag.get_by_placeholder('Ej. Seat').input_value() == 'Citroën' and pag.locator('.campo-matricula').input_value() == ''
+    pag.get_by_text('Vehículo de la ficha (Citroën C4 · Gris, sin matrícula)', exact=False).wait_for()
+    pag.locator('.campo-matricula').fill('4321cdf')
+    pag.get_by_text('La matrícula que pongas quedará como nueva', exact=False).wait_for()
+    foto('40-vehiculo-sin-matricula.png')
+    pag.get_by_text('Guardar entrada').click()
+    vs = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('FICHA_POS') == 2)
+    assert vs['VEHICULO'] == {'MATRICULA': '4321 CDF', 'MARCA': 'Citroën', 'MODELO': 'C4', 'COLOR': 'Gris', 'ORIGEN': 'ficha', 'FICHA_POS': 2, 'FICHA_DESC': 'Citroën C4 · Gris'}, vs['VEHICULO']
+    assert vs['TEXTO'] == 'Vehículo de la ficha visto (Citroën C4 · Gris, sin matrícula en la ficha): 4321 CDF · Citroën C4 · Gris.', vs['TEXTO']
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.locator('section.tarjeta', has_text='Sin matrícula').get_by_text('Visto en campo (1)').wait_for(timeout=15000)
+    assert pag.locator('.vehiculo-campo', has_text='4321 CDF').count() == 0  # va en su tarjeta, no como nuevo
+    pag.get_by_role('tab', name='Historial').click()
 
     # --- Atajo del icono: ?accion=entrada → directo a «Nueva entrada» del último expediente ---
     # Versión nueva publicada: se avisa en el expediente, pero no a mitad de una entrada

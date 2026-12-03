@@ -626,6 +626,11 @@ await prueba('vehículos identificados en campo', () => {
   assert.deepEqual(m.map((x) => [x.matricula, x.de || '']), [['1234 BCD', ''], ['9876 BCD', 'identificado en campo']]);
   assert.equal(m[1].marca, 'Renault');
   assert.equal(L.vehiculosDelHistorial(valores.HISTORIAL).length, 2);
+  const sinMat = { MATRICULA: '4321cdf', MARCA: 'Citroën', ORIGEN: 'ficha', FICHA_POS: 2, FICHA_DESC: 'Citroën C4 · Gris' };
+  assert.deepEqual(L.datosVehiculo(sinMat), { MATRICULA: '4321 CDF', MARCA: 'Citroën', ORIGEN: 'ficha', FICHA_POS: 2, FICHA_DESC: 'Citroën C4 · Gris' });
+  assert.equal(L.textoVehiculo({ ...sinMat, MATRICULA: '' }, 'Aparcado.'), 'Vehículo de la ficha visto (sin matrícula): Citroën. Aparcado.');
+  assert.equal(L.datosVehiculo({ MATRICULA: '0000xxx', ORIGEN: 'ficha', FICHA_POS: 1, FICHA_DESC: '0000xxx · Marca X' }).MATRICULA, '0000XXX');
+  assert.equal(L.datosVehiculo({ MATRICULA: 'x', ORIGEN: 'nuevo', FICHA_POS: 3 }).FICHA_POS, undefined);
 });
 
 console.log(`\n${ok} pruebas superadas.`);
