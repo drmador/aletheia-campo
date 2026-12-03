@@ -221,9 +221,10 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - Se guarda como una entrada del historial (con `VEHICULO` dentro), así que nunca se toca la parte de «Vehículos» de la ficha: lo pasa el programa del PC.
 - En la pestaña **Vehículos** verás, en cada vehículo, lo «Visto en campo», y aparte los «Identificados en campo» que aún no están en la ficha. Sus matrículas aparecen también en los botones de matrícula de «Nueva entrada».
 
-## Corregir una matrícula (1.22)
+## Corregir una matrícula (1.23)
 
-- En «🚗 Vehículo identificado», elige el vehículo en «¿Es uno que ya tienes?» (o pulsa «＋ Añadir fotos o datos de este vehículo» en su tarjeta) y escribe la matrícula buena.
-- Si cambias una matrícula que ya tenía, la app pregunta: **«Corregir: estaba mal escrita»** (por defecto) o **«Es otro vehículo distinto»**.
-- Con «Corregir», todo lo anterior pasa a ese vehículo con la matrícula buena, y la mala sale tachada como «Mal escritas (corregidas)». No se crea otro vehículo. Nada se borra: queda constancia en el historial.
-- Si eliges un vehículo de la ficha sin matrícula y le pones una, todo lo visto en campo con esa matrícula se une a ese vehículo.
+- En la pestaña **Vehículos**, cada vehículo tiene dos botones:
+  - **«＋ Añadir fotos o notas»**: añade fotos y notas a ese vehículo. Su matrícula no se puede cambiar ahí (así no se duplican vehículos).
+  - **«✏ Corregir matrícula»** (o «Poner matrícula» si no tiene): una ventana pequeña donde escribes la matrícula correcta. En los identificados en campo, además, puedes elegir a qué vehículo de la ficha corresponde («unir a la ficha»).
+- Al corregir, todo lo anotado con la matrícula mala pasa a la buena, y la mala sale tachada en «Mal escritas (corregidas)». Nada se borra: queda constancia en el historial.
+- Los cambios se ven en la pestaña Vehículos cuando la entrada se ha subido (pulsa ↻ si hace falta).

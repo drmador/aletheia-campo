@@ -787,7 +787,7 @@ with sync_playwright() as pw:
     pag.get_by_text('Identificados en campo', exact=False).wait_for(timeout=15000)
     pag.locator('.vehiculo-campo', has_text='9876 BCD').wait_for()
     # Completar el que ya estaba en la ficha (0000XXX)
-    pag.locator('section.tarjeta', has_text='0000XXX').get_by_role('button', name='＋ Añadir fotos o datos de este vehículo').click()
+    pag.locator('section.tarjeta', has_text='0000XXX').get_by_role('button', name='＋ Añadir fotos o notas').click()
     pag.locator('header h1', has_text='Vehículo identificado').wait_for()
     assert pag.locator('.campo-matricula').input_value() == '0000XXX'
     pag.get_by_text('✓ Vehículo de la ficha (0000XXX)', exact=False).wait_for()
@@ -810,7 +810,7 @@ with sync_playwright() as pw:
     pag.get_by_role('tab', name='Vehículos').click()
     tarjeta_sin = pag.locator('section.tarjeta', has_text='Sin matrícula')
     tarjeta_sin.wait_for(timeout=15000)
-    tarjeta_sin.get_by_role('button', name='＋ Añadir fotos o datos de este vehículo').click()
+    tarjeta_sin.get_by_role('button', name='＋ Añadir fotos o notas').click()
     pag.locator('header h1', has_text='Vehículo identificado').wait_for()
     assert pag.get_by_placeholder('Ej. Seat').input_value() == 'Citroën' and pag.locator('.campo-matricula').input_value() == ''
     pag.get_by_text('Vehículo de la ficha (Citroën C4 · Gris, sin matrícula)', exact=False).wait_for()
@@ -828,24 +828,40 @@ with sync_playwright() as pw:
     assert pag.locator('.vehiculo-campo', has_text='4321 CDF').count() == 0  # va en su tarjeta, no como nuevo
     pag.get_by_role('tab', name='Historial').click()
 
-    # Corregir una matrícula mal escrita (9876 BCD → 9876 BCF): no crea otro vehículo
+    # Corregir una matrícula mal escrita (9876 BCD → 9876 BCF) con «✏ Corregir matrícula»: no crea otro vehículo
     pag.get_by_role('tab', name='Vehículos').click()
-    pag.locator('.vehiculo-campo', has_text='9876 BCD').get_by_role('button', name='＋ Añadir fotos o datos de este vehículo').click()
+    # En «Añadir fotos o notas» la matrícula no se puede cambiar (así no se duplican vehículos)
+    pag.locator('.vehiculo-campo', has_text='9876 BCD').get_by_role('button', name='＋ Añadir fotos o notas').click()
     pag.locator('header h1', has_text='Vehículo identificado').wait_for()
-    pag.get_by_text('✓ Vehículo identificado antes en campo (9876 BCD)', exact=False).wait_for()
-    pag.locator('.campo-matricula').fill('9876 BCF')
-    pag.get_by_text('Has cambiado la matrícula 9876 BCD', exact=False).wait_for()
-    assert pag.locator('input[name=cambio-mat][value=corregir]').is_checked()
-    pag.get_by_text('se corregirá su matrícula', exact=False).wait_for()
+    assert pag.locator('.campo-matricula').get_attribute('readonly') is not None
+    pag.get_by_text('usa «✏ Corregir matrícula»', exact=False).wait_for()
+    pag.get_by_label('Atrás').click()
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.locator('.vehiculo-campo', has_text='9876 BCD').get_by_role('button', name='✏ Corregir matrícula o unir a la ficha').click()
+    pag.locator('.dialogo .campo-matricula').fill('9876bcf')
     foto('41-corregir-matricula.png')
-    pag.get_by_text('Guardar entrada').click()
+    pag.locator('.dialogo').get_by_role('button', name='Guardar').click()
+    pag.wait_for_selector('.capa-dialogo', state='detached')
     vc = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('CORRIGE') == '9876 BCD')
-    assert vc['VEHICULO']['MATRICULA'] == '9876 BCF' and vc['VEHICULO']['ORIGEN'] == 'nuevo', vc
-    assert 'Corrige la matrícula 9876 BCD (estaba mal).' in vc['TEXTO'], vc['TEXTO']
+    assert vc['VEHICULO'] == {'MATRICULA': '9876 BCF', 'MARCA': 'Renault', 'MODELO': 'Clio', 'COLOR': 'blanco', 'ORIGEN': 'nuevo', 'CORRIGE': '9876 BCD'}, vc['VEHICULO']
+    assert vc['TEXTO'] == 'Vehículo identificado: 9876 BCF · Renault Clio · blanco. Corrige la matrícula 9876 BCD (estaba mal).', vc['TEXTO']
+    pag.get_by_label('Actualizar').click()
     pag.get_by_role('tab', name='Vehículos').click()
     pag.locator('.vehiculo-campo', has_text='9876 BCF').wait_for(timeout=15000)
     assert pag.locator('.vehiculo-campo').count() == 1, pag.locator('.vehiculo-campo').count()
     assert 'Mal escritas (corregidas): 9876 BCD' in pag.locator('.vehiculo-campo').inner_text()
+    # Y unirlo a un vehículo de la ficha (el Citroën, que ya tiene 4321 CDF vista en campo): pasa a su tarjeta
+    pag.locator('.vehiculo-campo', has_text='9876 BCF').get_by_role('button', name='✏ Corregir matrícula o unir a la ficha').click()
+    pag.locator('.dialogo .campo-matricula').fill('9876 BCF')
+    pag.locator('.dialogo select').select_option(label='0000XXX · Marca X Modelo Y · Gris')
+    pag.locator('.dialogo').get_by_role('button', name='Guardar').click()
+    pag.wait_for_selector('.capa-dialogo', state='detached')
+    vu = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('ORIGEN') == 'ficha' and x['VEHICULO'].get('MATRICULA') == '9876 BCF')
+    assert vu['VEHICULO']['FICHA_POS'] == 1 and 'CORRIGE' not in vu['VEHICULO'], vu['VEHICULO']
+    pag.get_by_label('Actualizar').click()
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.locator('section.tarjeta', has_text='0000XXX').get_by_text('9876 BCF', exact=False).first.wait_for(timeout=15000)
+    assert pag.locator('.vehiculo-campo').count() == 0
     foto('42-matricula-corregida.png')
     pag.get_by_role('tab', name='Historial').click()
 

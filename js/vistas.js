@@ -250,7 +250,7 @@ function filasLista(item, def, ocultar = [], ctx = {}) {
   return out;
 }
 
-export function vistaVehiculos(valores, pintarFotos, abrirPdf, { alCompletar = null } = {}) {
+export function vistaVehiculos(valores, pintarFotos, abrirPdf, { alCompletar = null, alCorregir = null } = {}) {
   const lista = Array.isArray(valores.DETALLE_VEHICULOS) ? valores.DETALLE_VEHICULOS : [];
   // Lo identificado en campo desde el móvil, ya agrupado por vehículo (con correcciones de matrícula)
   const vc = vehiculosDeCampo(valores);
@@ -274,7 +274,8 @@ export function vistaVehiculos(valores, pintarFotos, abrirPdf, { alCompletar = n
       g ? h('details', { class: 'mas-datos', open: true }, h('summary', {}, `Visto en campo (${g.entradas.length})`), g.entradas.map(visto)) : null,
       // Titular, DGT, ITV, seguro…: solo si se pide (para no saturar)
       resto.length ? h('details', { class: 'mas-datos' }, h('summary', {}, `Ver todos los datos (${resto.length})`), resto) : null,
-      alCompletar ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar({ pos: k + 1 }) }, '＋ Añadir fotos o datos de este vehículo') : null);
+      alCompletar ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar({ pos: k + 1 }) }, '＋ Añadir fotos o notas') : null,
+      alCorregir ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCorregir({ pos: k + 1, matricula: g?.matricula || matFicha, marca: veh.MARCA, modelo: veh.MODELO, color: veh.COLOR }) }, (g?.matricula || matFicha) ? '✏ Corregir matrícula' : '✏ Poner matrícula') : null);
   });
   // Nuevos: identificados en campo y que aún no están en «Vehículos» de la ficha
   if (vc.nuevos.length) out.push(h('h3', { class: 'titulo-campo' }, 'Identificados en campo (pendientes de pasar a la ficha en el PC)'));
@@ -284,7 +285,8 @@ export function vistaVehiculos(valores, pintarFotos, abrirPdf, { alCompletar = n
       h('p', { class: 'titulo-item' }, [g.marca, g.modelo].filter(Boolean).join(' '), g.color ? h('span', { class: 'sub' }, ' · ' + g.color) : null),
       corregidas(g),
       g.entradas.map(visto),
-      alCompletar ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar(g.matricula ? { matricula: g.matricula } : { marca: g.marca, modelo: g.modelo, color: g.color }) }, '＋ Añadir fotos o datos de este vehículo') : null));
+      alCompletar ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar(g.matricula ? { matricula: g.matricula } : { marca: g.marca, modelo: g.modelo, color: g.color }) }, '＋ Añadir fotos o notas') : null,
+      alCorregir ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCorregir({ matricula: g.matricula, marca: g.marca, modelo: g.modelo, color: g.color }) }, g.matricula ? '✏ Corregir matrícula o unir a la ficha' : '✏ Poner matrícula o unir a la ficha') : null));
   }
   return out.length ? out : h('p', { class: 'vacio' }, 'No hay vehículos en la ficha.');
 }

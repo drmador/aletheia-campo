@@ -293,3 +293,9 @@ video.video { width: 100%; max-height: 260px; border-radius: 10px; background: #
 .eleccion-matricula .opcion { display: block; padding: 6px 0; font-weight: 500; }
 .eleccion-matricula .opcion { display: flex; align-items: center; gap: 10px; }
 .eleccion-matricula .opcion input { width: 22px; height: 22px; flex: 0 0 auto; margin: 0; }
+
+/* 1.23: ventana de corregir matrícula */
+.capa-dialogo { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.dialogo { width: 100%; max-width: 460px; max-height: 90vh; overflow: auto; }
+.dialogo select { width: 100%; }
+.campo-matricula[readonly] { opacity: .75; }
