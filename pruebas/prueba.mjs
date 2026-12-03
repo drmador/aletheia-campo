@@ -633,4 +633,25 @@ await prueba('vehículos identificados en campo', () => {
   assert.equal(L.datosVehiculo({ MATRICULA: 'x', ORIGEN: 'nuevo', FICHA_POS: 3 }).FICHA_POS, undefined);
 });
 
+await prueba('vehículos de campo: correcciones de matrícula y matrícula descubierta', () => {
+  const e = (hora, VEHICULO) => ({ FECHA: '03/12/2026', HORA: hora, TEXTO: 'v', VEHICULO });
+  const valores = { DETALLE_VEHICULOS: [{ MARCA: 'Citroën', MODELO: 'C4', COLOR: 'Gris' }, { MARCA: 'Moto', COLOR: 'Amarillo' }], HISTORIAL: [
+    e('09:00', { MATRICULA: '8798 DSS', MARCA: 'Citroën', MODELO: 'C4', COLOR: 'Gris', ORIGEN: 'nuevo' }),
+    e('09:10', { MATRICULA: '8798 DSD', MARCA: 'Citroën', MODELO: 'C4', COLOR: 'Gris', ORIGEN: 'nuevo' }),
+    e('09:20', { MATRICULA: '8798 DSD', CORRIGE: '8798 DSS', ORIGEN: 'nuevo' }),
+    e('09:30', { MATRICULA: '8798 DSD', MARCA: 'Citroën', ORIGEN: 'ficha', FICHA_POS: 1, FICHA_DESC: 'Citroën C4 · Gris' }),
+    e('09:40', { MATRICULA: '1111 BBB', ORIGEN: 'nuevo' })] };
+  const vc = L.vehiculosDeCampo(valores);
+  const g1 = vc.porPos.get(1);
+  assert.equal(g1.entradas.length, 4);
+  assert.equal(g1.matricula, '8798 DSD');
+  assert.deepEqual(g1.corregidas, ['8798 DSS']);
+  assert.deepEqual(vc.nuevos.map((g) => g.matricula), ['1111 BBB']);
+  const chips = L.matriculasDeFicha(valores).map((m) => [m.matricula, m.de]);
+  assert.deepEqual(chips, [['8798 DSD', 'vista en campo'], ['1111 BBB', 'identificado en campo']]);
+  assert.equal(L.datosVehiculo({ MATRICULA: '8798dsd', CORRIGE: '8798 dss' }).CORRIGE, '8798 DSS');
+  assert.equal(L.datosVehiculo({ MATRICULA: '8798 DSD', CORRIGE: '8798-dsd' }).CORRIGE, undefined);
+  assert.equal(L.textoVehiculo({ MATRICULA: '8798 DSD', CORRIGE: '8798 DSS' }), 'Vehículo identificado: 8798 DSD. Corrige la matrícula 8798 DSS (estaba mal).');
+});
+
 console.log(`\n${ok} pruebas superadas.`);

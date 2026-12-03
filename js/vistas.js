@@ -5,7 +5,7 @@
 //  Todo el texto de la ficha se pinta como texto, nunca como HTML.
 // ============================================================
 import { CAMPOS } from './campos.js';
-import { etiquetaCampo, enlaceMaps, enlaceRuta, vehiculosDelHistorial, claveMatricula } from './logica.js';
+import { etiquetaCampo, enlaceMaps, enlaceRuta, vehiculosDeCampo, claveMatricula } from './logica.js';
 
 /** h('div', {class:'x', onclick: fn}, 'texto', otroNodo) */
 export function h(tag, props = {}, ...hijos) {
@@ -252,47 +252,39 @@ function filasLista(item, def, ocultar = [], ctx = {}) {
 
 export function vistaVehiculos(valores, pintarFotos, abrirPdf, { alCompletar = null } = {}) {
   const lista = Array.isArray(valores.DETALLE_VEHICULOS) ? valores.DETALLE_VEHICULOS : [];
-  // Lo identificado en campo desde el móvil (entradas del historial con VEHICULO)
-  const campo = vehiculosDelHistorial(valores.HISTORIAL);
-  // Lo visto en campo de un vehículo de la ficha: por su posición en «Vehículos» o por la matrícula
-  const deCampo = (veh, pos) => campo.filter((x) => (x.veh.ORIGEN === 'ficha' && x.veh.FICHA_POS === pos)
-    || (veh.MATRICULA && x.veh.MATRICULA && !(x.veh.ORIGEN === 'ficha' && x.veh.FICHA_POS && x.veh.FICHA_POS !== pos) && claveMatricula(x.veh.MATRICULA) === claveMatricula(veh.MATRICULA)));
+  // Lo identificado en campo desde el móvil, ya agrupado por vehículo (con correcciones de matrícula)
+  const vc = vehiculosDeCampo(valores);
   const visto = (x) => h('div', { class: 'visto-campo' },
     h('div', { class: 'sub' }, `📱 ${x.entrada.FECHA} ${x.entrada.HORA}${x.entrada.LUGAR ? ' · ' + x.entrada.LUGAR : ''}`),
     [x.veh.MATRICULA, x.veh.MARCA, x.veh.MODELO, x.veh.COLOR].some(Boolean) ? h('div', {}, [x.veh.MATRICULA, [x.veh.MARCA, x.veh.MODELO].filter(Boolean).join(' '), x.veh.COLOR].filter(Boolean).join(' · ')) : null,
+    x.veh.CORRIGE ? h('div', { class: 'sub' }, `✏ Corrige la matrícula ${x.veh.CORRIGE}`) : null,
     Array.isArray(x.entrada.FOTOS) && x.entrada.FOTOS.length ? pintarFotos(fotosDe(x.entrada.FOTOS)) : null);
-  const usados = new Set();
+  const corregidas = (g) => g.corregidas.length ? h('p', { class: 'sub tachadas' }, 'Mal escritas (corregidas): ', g.corregidas.map((m, i) => [i ? ', ' : '', h('s', {}, m)])) : null;
   const out = lista.map((veh, k) => {
     const resto = filasLista(veh, DEF_VEHICULOS, ['MATRICULA', 'MARCA', 'MODELO', 'COLOR'], { abrirPdf });
-    const vistos = deCampo(veh, k + 1);
-    vistos.forEach((x) => usados.add(x));
+    const g = vc.porPos.get(k + 1);
+    const matFicha = String(veh.MATRICULA ?? '').trim();
+    const matCampo = g?.matricula && claveMatricula(g.matricula) !== claveMatricula(matFicha) ? g.matricula : '';
     return h('section', { class: 'tarjeta' },
-      h('h3', {}, veh.MATRICULA ? h('span', { class: 'matricula' }, veh.MATRICULA) : 'Sin matrícula'),
+      h('h3', {}, matFicha ? h('span', { class: 'matricula' + (matCampo ? ' tachada' : '') }, matFicha) : (matCampo ? null : 'Sin matrícula'),
+        matCampo ? [' ', h('span', { class: 'matricula' }, matCampo), h('span', { class: 'etiqueta-campo' }, matFicha ? ' ✏ corregida en campo' : ' 📱 vista en campo')] : null),
       h('p', { class: 'titulo-item' }, [veh.MARCA, veh.MODELO].filter(Boolean).join(' '), veh.COLOR ? h('span', { class: 'sub' }, ' · ' + veh.COLOR) : null),
       Array.isArray(veh.FOTOS) && veh.FOTOS.length ? pintarFotos(fotosDe(veh.FOTOS)) : null,
-      vistos.length ? h('details', { class: 'mas-datos', open: true }, h('summary', {}, `Visto en campo (${vistos.length})`), vistos.map(visto)) : null,
+      g ? corregidas(g) : null,
+      g ? h('details', { class: 'mas-datos', open: true }, h('summary', {}, `Visto en campo (${g.entradas.length})`), g.entradas.map(visto)) : null,
       // Titular, DGT, ITV, seguro…: solo si se pide (para no saturar)
       resto.length ? h('details', { class: 'mas-datos' }, h('summary', {}, `Ver todos los datos (${resto.length})`), resto) : null,
       alCompletar ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar({ pos: k + 1 }) }, '＋ Añadir fotos o datos de este vehículo') : null);
   });
-  // Nuevos: identificados en campo y que aún no están en «Vehículos» de la ficha (agrupados por matrícula)
-  const enFicha = new Set(lista.map((v) => claveMatricula(v.MATRICULA)).filter(Boolean));
-  const grupos = new Map();
-  for (const x of campo) {
-    if (usados.has(x)) continue;
-    const k = x.veh.MATRICULA ? claveMatricula(x.veh.MATRICULA) : 'sin-' + grupos.size;
-    if (x.veh.MATRICULA && enFicha.has(k)) continue;
-    if (!grupos.has(k)) grupos.set(k, []);
-    grupos.get(k).push(x);
-  }
-  if (grupos.size) out.push(h('h3', { class: 'titulo-campo' }, 'Identificados en campo (pendientes de pasar a la ficha en el PC)'));
-  for (const xs of grupos.values()) {
-    const ult = xs[xs.length - 1].veh;
+  // Nuevos: identificados en campo y que aún no están en «Vehículos» de la ficha
+  if (vc.nuevos.length) out.push(h('h3', { class: 'titulo-campo' }, 'Identificados en campo (pendientes de pasar a la ficha en el PC)'));
+  for (const g of vc.nuevos) {
     out.push(h('section', { class: 'tarjeta vehiculo-campo' },
-      h('h3', {}, ult.MATRICULA ? h('span', { class: 'matricula' }, ult.MATRICULA) : 'Sin matrícula', h('span', { class: 'etiqueta-campo' }, ' 📱 campo')),
-      h('p', { class: 'titulo-item' }, [ult.MARCA, ult.MODELO].filter(Boolean).join(' '), ult.COLOR ? h('span', { class: 'sub' }, ' · ' + ult.COLOR) : null),
-      xs.map(visto),
-      alCompletar ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar(ult.MATRICULA ? { matricula: ult.MATRICULA } : { marca: ult.MARCA || '', modelo: ult.MODELO || '', color: ult.COLOR || '' }) }, '＋ Añadir fotos o datos de este vehículo') : null));
+      h('h3', {}, g.matricula ? h('span', { class: 'matricula' }, g.matricula) : 'Sin matrícula', h('span', { class: 'etiqueta-campo' }, ' 📱 campo')),
+      h('p', { class: 'titulo-item' }, [g.marca, g.modelo].filter(Boolean).join(' '), g.color ? h('span', { class: 'sub' }, ' · ' + g.color) : null),
+      corregidas(g),
+      g.entradas.map(visto),
+      alCompletar ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar(g.matricula ? { matricula: g.matricula } : { marca: g.marca, modelo: g.modelo, color: g.color }) }, '＋ Añadir fotos o datos de este vehículo') : null));
   }
   return out.length ? out : h('p', { class: 'vacio' }, 'No hay vehículos en la ficha.');
 }

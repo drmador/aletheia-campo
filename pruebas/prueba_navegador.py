@@ -240,7 +240,7 @@ with sync_playwright() as pw:
             foto('5a-visor-foto.png')
         pag.go_back()  # el «atrás» del móvil cierra el visor y no sale del expediente
         pag.wait_for_selector('.visor', state='detached')
-        assert pag.locator('.rejilla .mini').count() == 4
+        pag.wait_for_function("document.querySelectorAll('.rejilla .mini').length === 4")
     SIN_ENLACE.clear()
     pag.get_by_role('tab', name='Propiedades').click(); pag.get_by_text('CRU / IDUFIR').wait_for(); foto('5b-propiedades.png')
     pag.get_by_role('tab', name='PDF').click(); pag.get_by_text('Informe inventado.pdf').wait_for()
@@ -815,15 +815,38 @@ with sync_playwright() as pw:
     assert pag.get_by_placeholder('Ej. Seat').input_value() == 'Citroën' and pag.locator('.campo-matricula').input_value() == ''
     pag.get_by_text('Vehículo de la ficha (Citroën C4 · Gris, sin matrícula)', exact=False).wait_for()
     pag.locator('.campo-matricula').fill('4321cdf')
-    pag.get_by_text('La matrícula que pongas quedará como nueva', exact=False).wait_for()
+    pag.get_by_text('la matrícula que pongas quedará como suya', exact=False).wait_for()
     foto('40-vehiculo-sin-matricula.png')
     pag.get_by_text('Guardar entrada').click()
     vs = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('FICHA_POS') == 2)
     assert vs['VEHICULO'] == {'MATRICULA': '4321 CDF', 'MARCA': 'Citroën', 'MODELO': 'C4', 'COLOR': 'Gris', 'ORIGEN': 'ficha', 'FICHA_POS': 2, 'FICHA_DESC': 'Citroën C4 · Gris'}, vs['VEHICULO']
     assert vs['TEXTO'] == 'Vehículo de la ficha visto (Citroën C4 · Gris, sin matrícula en la ficha): 4321 CDF · Citroën C4 · Gris.', vs['TEXTO']
     pag.get_by_role('tab', name='Vehículos').click()
-    pag.locator('section.tarjeta', has_text='Sin matrícula').get_by_text('Visto en campo (1)').wait_for(timeout=15000)
+    tarjeta_c4 = pag.locator('section.tarjeta', has_text='Citroën C4')
+    tarjeta_c4.get_by_text('Visto en campo (1)').wait_for(timeout=15000)
+    assert '4321 CDF' in tarjeta_c4.inner_text() and 'vista en campo' in tarjeta_c4.inner_text()
     assert pag.locator('.vehiculo-campo', has_text='4321 CDF').count() == 0  # va en su tarjeta, no como nuevo
+    pag.get_by_role('tab', name='Historial').click()
+
+    # Corregir una matrícula mal escrita (9876 BCD → 9876 BCF): no crea otro vehículo
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.locator('.vehiculo-campo', has_text='9876 BCD').get_by_role('button', name='＋ Añadir fotos o datos de este vehículo').click()
+    pag.locator('header h1', has_text='Vehículo identificado').wait_for()
+    pag.get_by_text('✓ Vehículo identificado antes en campo (9876 BCD)', exact=False).wait_for()
+    pag.locator('.campo-matricula').fill('9876 BCF')
+    pag.get_by_text('Has cambiado la matrícula 9876 BCD', exact=False).wait_for()
+    assert pag.locator('input[name=cambio-mat][value=corregir]').is_checked()
+    pag.get_by_text('se corregirá su matrícula', exact=False).wait_for()
+    foto('41-corregir-matricula.png')
+    pag.get_by_text('Guardar entrada').click()
+    vc = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('CORRIGE') == '9876 BCD')
+    assert vc['VEHICULO']['MATRICULA'] == '9876 BCF' and vc['VEHICULO']['ORIGEN'] == 'nuevo', vc
+    assert 'Corrige la matrícula 9876 BCD (estaba mal).' in vc['TEXTO'], vc['TEXTO']
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.locator('.vehiculo-campo', has_text='9876 BCF').wait_for(timeout=15000)
+    assert pag.locator('.vehiculo-campo').count() == 1, pag.locator('.vehiculo-campo').count()
+    assert 'Mal escritas (corregidas): 9876 BCD' in pag.locator('.vehiculo-campo').inner_text()
+    foto('42-matricula-corregida.png')
     pag.get_by_role('tab', name='Historial').click()
 
     # --- Atajo del icono: ?accion=entrada → directo a «Nueva entrada» del último expediente ---

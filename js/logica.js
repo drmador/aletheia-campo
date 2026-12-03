@@ -141,6 +141,9 @@ export function datosVehiculo(v) {
   // De la ficha: en qué posición de «Vehículos» estaba y cómo era (sirve sobre todo si no tenía matrícula)
   if (out.ORIGEN === 'ficha' && Number.isInteger(Number(v.FICHA_POS)) && Number(v.FICHA_POS) > 0) out.FICHA_POS = Number(v.FICHA_POS);
   if (out.ORIGEN === 'ficha' && limpiaTexto(v.FICHA_DESC).trim()) out.FICHA_DESC = limpiaTexto(v.FICHA_DESC).trim();
+  // Corrección: la matrícula anterior estaba mal escrita y la buena es MATRICULA
+  const corr = limpiaTexto(v.CORRIGE).trim().toUpperCase();
+  if (corr && out.MATRICULA && claveMatricula(corr) !== claveMatricula(out.MATRICULA)) out.CORRIGE = corr;
   return out;
 }
 /** Texto legible de la entrada (para que el informe del PC lo muestre aunque no conozca VEHICULO). */
@@ -154,7 +157,45 @@ export function textoVehiculo(v, nota = '') {
     : !sinMatEnFicha ? `Vehículo de la ficha visto: ${partes}.`
     : d.MATRICULA ? `Vehículo de la ficha visto (${d.FICHA_DESC}, sin matrícula en la ficha): ${partes}.`
     : `Vehículo de la ficha visto (sin matrícula): ${partes}.`;
-  return [base, limpiaTexto(nota)].filter(Boolean).join(' ');
+  return [base, d.CORRIGE ? `Corrige la matrícula ${d.CORRIGE} (estaba mal).` : '', limpiaTexto(nota)].filter(Boolean).join(' ');
+}
+
+/**
+ * Junta lo visto en campo por vehículo, teniendo en cuenta las correcciones de matrícula (CORRIGE)
+ * y las matrículas descubiertas para vehículos de la ficha (ORIGEN «ficha» + FICHA_POS).
+ * Devuelve { porPos: Map(posición en la ficha → grupo), nuevos: [grupo] }.
+ * Grupo: { entradas: [{ veh, entrada }], matricula, marca, modelo, color, corregidas: [matrícula] }.
+ */
+export function vehiculosDeCampo(valores) {
+  const fichaVehs = Array.isArray(valores?.DETALLE_VEHICULOS) ? valores.DETALLE_VEHICULOS : [];
+  const xs = vehiculosDelHistorial(valores?.HISTORIAL);
+  const corr = new Map(), texto = new Map();
+  for (const { veh } of xs) {
+    if (veh.MATRICULA) texto.set(claveMatricula(veh.MATRICULA), veh.MATRICULA);
+    if (veh.CORRIGE && veh.MATRICULA) { corr.set(claveMatricula(veh.CORRIGE), claveMatricula(veh.MATRICULA)); texto.set(claveMatricula(veh.CORRIGE), veh.CORRIGE); }
+  }
+  const canon = (k) => { const vistos = new Set(); while (corr.has(k) && !vistos.has(k)) { vistos.add(k); k = corr.get(k); } return k; };
+  const placaPos = new Map();
+  fichaVehs.forEach((v, i) => { const m = limpiaTexto(v?.MATRICULA).trim(); if (m) placaPos.set(canon(claveMatricula(m)), i + 1); });
+  for (const { veh } of xs) if (veh.ORIGEN === 'ficha' && veh.FICHA_POS && veh.MATRICULA) placaPos.set(canon(claveMatricula(veh.MATRICULA)), veh.FICHA_POS);
+  const nuevoGrupo = () => ({ entradas: [], matricula: '', marca: '', modelo: '', color: '', corregidas: new Set() });
+  const porPos = new Map(), nuevos = new Map();
+  let sin = 0;
+  for (const x of xs) {
+    const k = x.veh.MATRICULA ? canon(claveMatricula(x.veh.MATRICULA)) : null;
+    let pos = x.veh.ORIGEN === 'ficha' && x.veh.FICHA_POS ? x.veh.FICHA_POS : null;
+    if (!pos && k && placaPos.has(k)) pos = placaPos.get(k);
+    const mapa = pos ? porPos : nuevos, clave = pos || k || 'sin-' + sin++;
+    if (!mapa.has(clave)) mapa.set(clave, nuevoGrupo());
+    const g = mapa.get(clave);
+    g.entradas.push(x);
+    if (k) g.matricula = texto.get(k) || x.veh.MATRICULA;
+    for (const c of ['MARCA', 'MODELO', 'COLOR']) if (x.veh[c]) g[c.toLowerCase()] = x.veh[c];
+    if (x.veh.CORRIGE) g.corregidas.add(x.veh.CORRIGE);
+    if (x.veh.MATRICULA && claveMatricula(x.veh.MATRICULA) !== k) g.corregidas.add(x.veh.MATRICULA);
+  }
+  const fin = (g) => ({ ...g, corregidas: [...g.corregidas].filter((m) => claveMatricula(m) !== claveMatricula(g.matricula)) });
+  return { porPos: new Map([...porPos].map(([p, g]) => [p, fin(g)])), nuevos: [...nuevos.values()].map(fin) };
 }
 /** Entradas del historial con vehículo identificado: [{ veh, entrada }], de la más antigua a la más nueva. */
 export function vehiculosDelHistorial(historial) {
@@ -323,13 +364,15 @@ export function matriculasDeFicha(valores) {
     const resto = m ? limpiaTexto(txt.replace(m[1], ' ')).replace(/\s+/g, ' ').replace(/^[\s,·-]+|[\s,·-]+$/g, '') : '';
     return [{ matricula: mat, detalle: resto, de: quien || 'familiar' }];
   });
-  // Los identificados en campo (desde el móvil) que aún no están en «Vehículos»
-  const campo = [];
-  for (const { veh } of vehiculosDelHistorial(valores?.HISTORIAL).reverse()) {
-    if (!veh.MATRICULA || !nueva(veh.MATRICULA)) continue;
-    campo.push({ matricula: veh.MATRICULA, detalle: [[veh.MARCA, veh.MODELO].filter(Boolean).join(' '), veh.COLOR].filter(Boolean).join(' · '), de: 'identificado en campo', marca: veh.MARCA, modelo: veh.MODELO, color: veh.COLOR });
-  }
-  return [...propias, ...campo, ...ajenas];
+  // Lo identificado en campo (desde el móvil): matrículas descubiertas o corregidas de vehículos de la ficha
+  // y vehículos nuevos que aún no están en «Vehículos». Las matrículas corregidas (mal escritas) no salen.
+  const vc = vehiculosDeCampo(valores);
+  const detalleDe = (g) => [[g.marca, g.modelo].filter(Boolean).join(' '), g.color].filter(Boolean).join(' · ');
+  const deFicha = [...vc.porPos.values()].filter((g) => g.matricula && nueva(g.matricula))
+    .map((g) => ({ matricula: g.matricula, detalle: detalleDe(g), de: 'vista en campo', marca: g.marca, modelo: g.modelo, color: g.color }));
+  const campo = [...vc.nuevos].reverse().filter((g) => g.matricula && nueva(g.matricula))
+    .map((g) => ({ matricula: g.matricula, detalle: detalleDe(g), de: 'identificado en campo', marca: g.marca, modelo: g.modelo, color: g.color }));
+  return [...propias, ...deFicha, ...campo, ...ajenas];
 }
 
 /** Inserta `trozo` en `texto` en la posición `pos`, con un espacio delante y detrás si hace falta. */

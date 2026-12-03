@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa } from './vistas.js';
 
-const VERSION_APP = '1.21.2';
+const VERSION_APP = '1.22.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -1081,53 +1081,79 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', 
   const fichaGuardada = await cache.get('ficha:' + carpeta.id);
   const mats = L.matriculasDeFicha(fichaGuardada?.obj?.valores);
   // --- Vehículo identificado: matrícula, marca, modelo y color.
-  // Si es uno de la ficha (con o sin matrícula) se enlaza con él por su posición en «Vehículos».
+  // Si es uno que ya tienes (de la ficha, con o sin matrícula, o uno identificado antes en campo) se enlaza con él;
+  // si cambias su matrícula, eliges si es una CORRECCIÓN (estaba mal escrita) o OTRO vehículo.
   const vMat = h('input', { placeholder: 'Ej. 1234 BCD', autocomplete: 'off', autocapitalize: 'characters', class: 'campo-matricula' });
   const vMarca = h('input', { placeholder: 'Ej. Seat', autocomplete: 'off' });
   const vModelo = h('input', { placeholder: 'Ej. León', autocomplete: 'off' });
   const vColor = h('input', { placeholder: 'Ej. gris', autocomplete: 'off' });
   const notaOrigen = h('div', { class: 'sub' });
-  const vehsFicha = (Array.isArray(fichaGuardada?.obj?.valores?.DETALLE_VEHICULOS) ? fichaGuardada.obj.valores.DETALLE_VEHICULOS : [])
-    .map((v, k) => ({ pos: k + 1, matricula: String(v?.MATRICULA ?? '').trim(), marca: String(v?.MARCA ?? '').trim(), modelo: String(v?.MODELO ?? '').trim(), color: String(v?.COLOR ?? '').trim() }))
-    .filter((v) => v.matricula || v.marca || v.modelo || v.color);
-  const descFicha = (v) => [[v.marca, v.modelo].filter(Boolean).join(' '), v.color].filter(Boolean).join(' · ') || 'sin datos';
-  let ref = null; // vehículo de la ficha elegido
-  const porMatricula = (m) => (m.trim() ? vehsFicha.find((v) => v.matricula && L.claveMatricula(v.matricula) === L.claveMatricula(m)) : null) || null;
+  const valoresF = fichaGuardada?.obj?.valores || {};
+  const vc = L.vehiculosDeCampo(valoresF);
+  const descDe = (v) => [[v.marca, v.modelo].filter(Boolean).join(' '), v.color].filter(Boolean).join(' · ');
+  // Vehículos de la ficha (con la matrícula que se les haya visto o corregido en campo)
+  const vehsFicha = (Array.isArray(valoresF.DETALLE_VEHICULOS) ? valoresF.DETALLE_VEHICULOS : []).map((v, k) => {
+    const g = vc.porPos.get(k + 1);
+    const ficha = { matricula: String(v?.MATRICULA ?? '').trim(), marca: String(v?.MARCA ?? '').trim(), modelo: String(v?.MODELO ?? '').trim(), color: String(v?.COLOR ?? '').trim() };
+    return { tipo: 'ficha', pos: k + 1, ficha, matricula: g?.matricula || ficha.matricula, marca: g?.marca || ficha.marca, modelo: g?.modelo || ficha.modelo, color: g?.color || ficha.color };
+  }).filter((v) => v.matricula || v.marca || v.modelo || v.color);
+  const vehsCampo = vc.nuevos.map((g) => ({ tipo: 'campo', matricula: g.matricula, marca: g.marca, modelo: g.modelo, color: g.color }));
+  let ref = null; // vehículo que ya tienes, elegido
+  const eleccion = h('div', { class: 'eleccion-matricula', hidden: true });
+  let modoCambio = 'corregir';
+  const opcion = (valor, texto) => h('label', { class: 'opcion' }, h('input', { type: 'radio', name: 'cambio-mat', value: valor, checked: modoCambio === valor, onchange: () => { modoCambio = valor; pintarOrigen(); } }), ' ', texto);
+  const buscarPorMat = (m) => (m.trim() ? [...vehsFicha, ...vehsCampo].find((v) => v.matricula && L.claveMatricula(v.matricula) === L.claveMatricula(m))
+    || vehsFicha.find((v) => v.ficha.matricula && L.claveMatricula(v.ficha.matricula) === L.claveMatricula(m)) : null) || null;
+  const cambiaMat = () => !!(ref?.matricula && vMat.value.trim() && L.claveMatricula(vMat.value) !== L.claveMatricula(ref.matricula));
   const pintarOrigen = () => {
     const m = vMat.value.trim();
-    const conMat = porMatricula(m);
-    if (conMat) ref = conMat;
-    else if (ref?.matricula) ref = null; // tenía matrícula y la has cambiado: ya no es ese
-    notaOrigen.textContent = ref
-      ? `✓ Vehículo de la ficha (${ref.matricula || descFicha(ref) + ', sin matrícula'}): se añadirá como información y fotos nuevas de ese vehículo.${!ref.matricula && m ? ' La matrícula que pongas quedará como nueva para él.' : ''}`
+    if (!ref) { const r = buscarPorMat(m); if (r) ref = r; } // escribes una matrícula que ya tienes: es ese
+    const cambio = cambiaMat();
+    eleccion.hidden = !cambio;
+    if (cambio && !eleccion.childNodes.length) eleccion.append(h('div', { class: 'sub' }, `Has cambiado la matrícula ${ref.matricula}. ¿Qué es?`),
+      opcion('corregir', `Corregir: estaba mal escrita, la buena es la nueva`), opcion('otro', 'Es otro vehículo distinto'));
+    const nombre = ref ? (ref.matricula || descDe(ref) + ', sin matrícula') : '';
+    notaOrigen.textContent = ref && !(cambio && modoCambio === 'otro')
+      ? (ref.tipo === 'ficha' ? `✓ Vehículo de la ficha (${nombre})` : `✓ Vehículo identificado antes en campo (${nombre})`)
+        + (cambio ? ': se corregirá su matrícula.' : !ref.matricula && m ? ': la matrícula que pongas quedará como suya.' : ': se añadirá como información y fotos nuevas de ese vehículo.')
       : (m || vMarca.value.trim() || vModelo.value.trim()) ? 'Vehículo nuevo: el PC podrá pasarlo a «Vehículos» de la ficha.' : '';
   };
   for (const c of [vMat, vMarca, vModelo]) c.addEventListener('input', pintarOrigen);
-  vMat.addEventListener('blur', () => { const r = porMatricula(vMat.value); vMat.value = r ? r.matricula : L.normalizarMatricula(vMat.value); pintarOrigen(); });
-  const leerVehiculo = () => ({
-    MATRICULA: ref?.matricula || vMat.value, MARCA: vMarca.value, MODELO: vModelo.value, COLOR: vColor.value,
-    ...(ref ? { ORIGEN: 'ficha', FICHA_POS: ref.pos, FICHA_DESC: [ref.matricula, descFicha(ref)].filter(Boolean).join(' · ') } : { ORIGEN: 'nuevo' }),
+  vMat.addEventListener('blur', () => {
+    const r = buscarPorMat(vMat.value);
+    vMat.value = r && L.claveMatricula(r.matricula) === L.claveMatricula(vMat.value) ? r.matricula : L.normalizarMatricula(vMat.value);
+    pintarOrigen();
   });
+  const leerVehiculo = () => {
+    const cambio = cambiaMat();
+    const r = cambio && modoCambio === 'otro' ? null : ref;
+    const base = { MATRICULA: vMat.value, MARCA: vMarca.value, MODELO: vModelo.value, COLOR: vColor.value };
+    if (!r) return { ...base, ORIGEN: 'nuevo' };
+    const corrige = cambio ? { CORRIGE: r.matricula } : {};
+    if (r.tipo === 'campo') return { ...base, ORIGEN: 'nuevo', ...corrige };
+    return { ...base, ...(!cambio && r.matricula ? { MATRICULA: r.matricula } : {}), ORIGEN: 'ficha', FICHA_POS: r.pos, FICHA_DESC: [r.ficha.matricula, descDe(r.ficha)].filter(Boolean).join(' · '), ...corrige };
+  };
   const rellenar = (m) => {
-    ref = m.pos ? m : null;
+    ref = m.tipo ? m : null;
+    modoCambio = 'corregir'; eleccion.replaceChildren(); eleccion.hidden = true;
     vMat.value = m.matricula || ''; vMarca.value = m.marca || ''; vModelo.value = m.modelo || ''; vColor.value = m.color || '';
     pintarOrigen();
     if (!m.matricula) vMat.focus();
   };
   if (esVehiculo && pos) { const v = vehsFicha.find((x) => x.pos === Number(pos)); if (v) rellenar(v); }
-  else if (esVehiculo && matricula) { const m = porMatricula(matricula) || mats.find((x) => L.claveMatricula(x.matricula) === L.claveMatricula(matricula)); rellenar(m || { matricula }); }
-  else if (esVehiculo && (marca || modelo || color)) rellenar({ marca, modelo, color }); // uno identificado antes en campo, sin matrícula
-  // Elegir uno que ya tienes: los de la ficha (también sin matrícula) y los identificados antes en campo
-  const yaTienes = [...vehsFicha.map((v) => ({ ...v, etiqueta: v.matricula || 'Sin matrícula', detalle: descFicha(v) })),
-    ...mats.filter((m) => m.de === 'identificado en campo').map((m) => ({ ...m, etiqueta: m.matricula }))];
+  else if (esVehiculo && matricula) rellenar(buscarPorMat(matricula) || { matricula });
+  else if (esVehiculo && (marca || modelo || color)) rellenar(vehsCampo.find((v) => !v.matricula && v.marca === marca && v.modelo === modelo && v.color === color) || { marca, modelo, color });
+  // Elegir uno que ya tienes
+  const yaTienes = [...vehsFicha, ...vehsCampo];
   const bloqueVehiculo = esVehiculo ? [
-    yaTienes.length ? h('div', { class: 'matriculas' }, h('span', { class: 'sub' }, '¿Es uno que ya tienes? Tócalo para completarlo:'),
+    yaTienes.length ? h('div', { class: 'matriculas' }, h('span', { class: 'sub' }, '¿Es uno que ya tienes? Tócalo para completarlo o corregirlo:'),
       h('div', { class: 'chips' }, yaTienes.map((m) => h('button', { type: 'button', class: 'chip-mat', onclick: () => rellenar(m) },
-        h('span', { class: m.matricula ? 'matricula' : 'sin-matricula' }, m.etiqueta), m.detalle ? h('span', { class: 'sub' }, ' ' + m.detalle) : null, m.de ? h('span', { class: 'sub de' }, ' (' + m.de + ')') : null)))) : null,
-    h('label', {}, 'Matrícula'), vMat, notaOrigen,
+        h('span', { class: m.matricula ? 'matricula' : 'sin-matricula' }, m.matricula || 'Sin matrícula'), descDe(m) ? h('span', { class: 'sub' }, ' ' + descDe(m)) : null,
+        h('span', { class: 'sub de' }, m.tipo === 'ficha' ? (m.matricula && m.matricula !== m.ficha.matricula ? ' (de la ficha, vista en campo)' : ' (de la ficha)') : ' (identificado en campo)'))))) : null,
+    h('label', {}, 'Matrícula'), vMat, eleccion, notaOrigen,
     h('div', { class: 'fila2' }, h('div', {}, h('label', {}, 'Marca'), vMarca), h('div', {}, h('label', {}, 'Modelo'), vModelo)),
     h('label', {}, 'Color'), vColor,
-    h('button', { class: 'enlace', type: 'button', onclick: () => { ref = null; rellenar({}); } }, 'Empezar de cero (vehículo nuevo)'), h('p')].filter(Boolean) : [];
+    h('button', { class: 'enlace', type: 'button', onclick: () => rellenar({}) }, 'Empezar de cero (vehículo nuevo)'), h('p')].filter(Boolean) : [];
   const filaMatriculas = !esVehiculo && mats.length ? [h('div', { class: 'matriculas' },
     h('span', { class: 'sub' }, 'Vehículos de la ficha (toca para escribir la matrícula):'),
     h('div', { class: 'chips' }, mats.map((m) => h('button', { type: 'button', class: 'chip-mat', onclick: () => {
