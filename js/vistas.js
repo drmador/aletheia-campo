@@ -292,7 +292,7 @@ export function vistaVehiculos(valores, pintarFotos, abrirPdf, { alCompletar = n
       h('h3', {}, ult.MATRICULA ? h('span', { class: 'matricula' }, ult.MATRICULA) : 'Sin matrícula', h('span', { class: 'etiqueta-campo' }, ' 📱 campo')),
       h('p', { class: 'titulo-item' }, [ult.MARCA, ult.MODELO].filter(Boolean).join(' '), ult.COLOR ? h('span', { class: 'sub' }, ' · ' + ult.COLOR) : null),
       xs.map(visto),
-      alCompletar && ult.MATRICULA ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar({ matricula: ult.MATRICULA }) }, '＋ Añadir fotos o datos de este vehículo') : null));
+      alCompletar ? h('button', { class: 'boton sec ancho', type: 'button', onclick: () => alCompletar(ult.MATRICULA ? { matricula: ult.MATRICULA } : { marca: ult.MARCA || '', modelo: ult.MODELO || '', color: ult.COLOR || '' }) }, '＋ Añadir fotos o datos de este vehículo') : null));
   }
   return out.length ? out : h('p', { class: 'vacio' }, 'No hay vehículos en la ficha.');
 }

@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa } from './vistas.js';
 
-const VERSION_APP = '1.21.1';
+const VERSION_APP = '1.21.2';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -934,7 +934,7 @@ const RAPIDAS = {
   llegada: { titulo: '🏢 Llegada al despacho', texto: 'Llegada al despacho.', trayecto: 'llegada' },
 };
 
-vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', pos = null }) => {
+vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', pos = null, marca = '', modelo = '', color = '' }) => {
   const ahora = new Date();
   const fotos = [];
   const rapida = RAPIDAS[tipo] || null;
@@ -1116,6 +1116,7 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', 
   };
   if (esVehiculo && pos) { const v = vehsFicha.find((x) => x.pos === Number(pos)); if (v) rellenar(v); }
   else if (esVehiculo && matricula) { const m = porMatricula(matricula) || mats.find((x) => L.claveMatricula(x.matricula) === L.claveMatricula(matricula)); rellenar(m || { matricula }); }
+  else if (esVehiculo && (marca || modelo || color)) rellenar({ marca, modelo, color }); // uno identificado antes en campo, sin matrícula
   // Elegir uno que ya tienes: los de la ficha (también sin matrícula) y los identificados antes en campo
   const yaTienes = [...vehsFicha.map((v) => ({ ...v, etiqueta: v.matricula || 'Sin matrícula', detalle: descFicha(v) })),
     ...mats.filter((m) => m.de === 'identificado en campo').map((m) => ({ ...m, etiqueta: m.matricula }))];
