@@ -359,6 +359,10 @@ with sync_playwright() as pw:
     assert n1['LUGAR'] == 'Rúa da Nota 5, Vigo' and n1['GPS'] == '42.240600, -8.720700' and n1['TEXTO'] == '' and n1['AUDIO_ESTADO'] == 'pendiente' and n1['ordenador'] == 'Móvil'
     assert n1['AUDIO_DURACION'] >= 2, n1
     assert re.fullmatch(r'Audios/Nota \d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d\))?\.(m4a|webm)', n1['AUDIO']), n1['AUDIO']
+    # La HORA y la FECHA de cada nota coinciden al minuto con el nombre del audio (inicio de la grabación)
+    for n in notas:
+        mm = re.search(r'Nota (\d{4})-(\d\d)-(\d\d) (\d\d)-(\d\d)', n['AUDIO'])
+        assert n['FECHA'] == f'{mm[3]}/{mm[2]}/{mm[1]}' and n['HORA'] == f'{mm[4]}:{mm[5]}', (n['FECHA'], n['HORA'], n['AUDIO'])
     assert n1['FOTOS'][0]['ruta'].startswith('Imagenes/Aportaciones/MOVIL_')
     assert notas[0]['AUDIO'] != notas[1]['AUDIO']
     for n in notas:
@@ -687,6 +691,32 @@ with sync_playwright() as pw:
     print('Vídeo con marca:', vm['VIDEOS'][0]['ruta'], len(datos_vm), 'bytes')
 
     # --- Foto con marca de tiempo: dos fotos en la misma entrada, con "marca": true ---
+    # --- HORA de una entrada de solo texto: la de «Guardar», no la de abrir la pantalla; la escrita a mano se respeta
+    pag.get_by_text('＋ Nueva entrada').click()
+    pag.get_by_text('Se pondrá la hora en que guardes', exact=False).wait_for()
+    # Simula que la pantalla se abrió hace rato (sin tocar el campo a mano)
+    pag.evaluate("[...document.querySelectorAll('input[placeholder=\"hh:mm\"]')].forEach((i) => { i.value = '00:01'; })")
+    pag.get_by_placeholder('Qué ha pasado…').fill('Hora al guardar (inventada).')
+    antes = datetime.now()
+    pag.get_by_text('Guardar entrada').click()
+    eh = None
+    for _ in range(160):
+        eh = next((e for e in json.loads(archivos[json_ruta])['valores']['HISTORIAL'] if e.get('TEXTO') == 'Hora al guardar (inventada).'), None)
+        if eh: break
+        pag.wait_for_timeout(250)
+    assert eh and eh['HORA'] in (antes.strftime('%H:%M'), (antes + timedelta(minutes=1)).strftime('%H:%M')), (eh and eh['HORA'], antes)
+    pag.get_by_text('＋ Nueva entrada').click()
+    pag.get_by_placeholder('hh:mm').fill('07:15')
+    pag.get_by_text('Hora puesta a mano', exact=False).wait_for()
+    pag.get_by_placeholder('Qué ha pasado…').fill('Hora a mano (inventada).')
+    pag.get_by_text('Guardar entrada').click()
+    for _ in range(160):
+        em = next((e for e in json.loads(archivos[json_ruta])['valores']['HISTORIAL'] if e.get('TEXTO') == 'Hora a mano (inventada).'), None)
+        if em: break
+        pag.wait_for_timeout(250)
+    assert em and em['HORA'] == '07:15', em
+    print('Hora de las entradas: al guardar', eh['HORA'], '· a mano', em['HORA'])
+
     pag.get_by_text('＋ Nueva entrada').click()
     pag.get_by_placeholder('Qué ha pasado…').fill('Foto con marca (inventada).')
     pag.get_by_text('📸 Foto con marca').click()

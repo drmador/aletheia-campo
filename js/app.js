@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa } from './vistas.js';
 
-const VERSION_APP = '1.23.0';
+const VERSION_APP = '1.24.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -989,6 +989,37 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', 
   };
   lugar.addEventListener('input', () => { lugar.dataset.auto = '0'; });
 
+  // --- HORA de la entrada: la del reloj del móvil en el momento de lo que se anota (nunca la del GPS)
+  //  · botones rápidos (salida, inicio, fin, llegada): cuando se pulsó el botón;
+  //  · con foto o vídeo hecho desde la app: cuando se hizo la primera foto o empezó el vídeo;
+  //  · solo texto: cuando se pulsa «Guardar».
+  //  Si la cambias a mano, se respeta lo que escribas.
+  let horaManual = olvidado, momento = rapida ? ahora : null;
+  const notaHora = h('div', { class: 'sub' });
+  const pintarNotaHora = () => {
+    notaHora.textContent = horaManual ? 'Hora puesta a mano: se guardará esta.'
+      : rapida ? 'Hora en que pulsaste el botón.'
+      : momento ? 'Hora de la primera foto o vídeo hecho aquí.' : 'Se pondrá la hora en que guardes (o la de la primera foto o vídeo que hagas aquí).';
+  };
+  const ponerMomento = (d) => {
+    if (!(d instanceof Date) || isNaN(d)) return;
+    if (!momento || d < momento) momento = d;
+    if (!horaManual) { fecha.value = L.fechaES(momento); hora.value = L.horaES(momento); }
+    pintarNotaHora();
+  };
+  for (const c of [fecha, hora]) c.addEventListener('input', () => { horaManual = true; pintarNotaHora(); });
+  // Mientras no haya foto ni hora a mano, el campo va siguiendo al reloj
+  const relojHora = setInterval(() => {
+    if (!hora.isConnected) return clearInterval(relojHora);
+    if (!horaManual && !momento) { const n = new Date(); fecha.value = L.fechaES(n); hora.value = L.horaES(n); }
+  }, 5000);
+  // Hora de una foto hecha con la cámara: la que le pone el móvil al hacerla (si es razonable) o la de ahora
+  const horaDeCaptura = (file) => {
+    const n = Date.now(), t = file?.lastModified;
+    return new Date(t && t <= n + 60000 && n - t < 15 * 60000 ? t : n);
+  };
+  pintarNotaHora();
+
   const pintarFotos = () => rejilla.replaceChildren(...fotos.map((f, i) => h('div', {},
     h('div', { class: 'mini' }, h('img', { src: f.url, alt: '' }),
       h('button', { class: 'quitar', type: 'button', 'aria-label': 'Quitar foto', onclick: () => { URL.revokeObjectURL(f.url); fotos.splice(i, 1); pintarFotos(); } }, '✕')),
@@ -1018,7 +1049,7 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', 
     sugerenciaFoto.replaceChildren(
       h('div', {}, f.esVideo ? `🎬 El vídeo se grabó el ${F} a las ${H}` : `📷 La foto se hizo el ${F} a las ${H}`, g ? ' y trae su posición GPS.' : '.'),
       h('button', { class: 'boton sec', type: 'button', onclick: async () => {
-        fecha.value = F; hora.value = H;
+        fecha.value = F; hora.value = H; horaManual = true; pintarNotaHora();
         if (g) {
           gpsActual = L.formatoGPS(g.lat, g.lon);
           notaGps.replaceChildren(`GPS de la foto: ${gpsActual}. `, h('button', { type: 'button', class: 'enlace', onclick: () => { gpsActual = null; notaGps.textContent = 'Sin coordenadas GPS en esta entrada.'; } }, 'Quitar GPS'));
@@ -1031,13 +1062,14 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', 
   }
   fecha.addEventListener('input', pintarSugerencia);
   hora.addEventListener('input', pintarSugerencia);
-  camara.addEventListener('change', () => { añadir(camara.files); camara.value = ''; });
+  camara.addEventListener('change', () => { for (const f of camara.files) ponerMomento(horaDeCaptura(f)); añadir(camara.files); camara.value = ''; });
   galeria.addEventListener('change', () => { añadir(galeria.files); galeria.value = ''; });
 
   antesDeSalir = () => ((texto.value.trim() === textoInicial.trim() || !texto.value.trim()) && !fotos.length && !videos.length && !km.value.trim()) || confirm('¿Salir sin guardar esta entrada?');
 
   // Guardar (conKm = false → botón «Saltar»: se guarda sin km)
   const guardarEntrada = async (conKm = true) => {
+    if (!horaManual && !momento) { const n = new Date(); fecha.value = L.fechaES(n); hora.value = L.horaES(n); } // solo texto: al guardar
     const F = fecha.value.trim(), Hh = hora.value.trim();
     if (!L.esFechaES(F)) return estado(main, 'La fecha debe ser dd/mm/aaaa.', 'error');
     if (!L.esHoraES(Hh)) return estado(main, 'La hora debe ser hh:mm.', 'error');
@@ -1158,7 +1190,7 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', 
     ...(rapida ? [...campoKm, h('div', { class: 'botones' },
       h('button', { class: 'boton', type: 'button', onclick: () => guardarEntrada(true) }, 'Guardar'),
       h('button', { class: 'boton sec', type: 'button', onclick: () => guardarEntrada(false) }, 'Saltar')), h('p')] : []),
-    h('div', { class: 'fila2' }, h('div', {}, h('label', {}, 'Fecha'), fecha), h('div', {}, h('label', {}, 'Hora'), hora)),
+    h('div', { class: 'fila2' }, h('div', {}, h('label', {}, 'Fecha'), fecha), h('div', {}, h('label', {}, 'Hora'), hora)), notaHora,
     h('label', {}, 'Lugar'), lugar,
     h('div', { class: 'botones' }, h('button', { class: 'boton sec', type: 'button', onclick: gps }, '📍 Ubicación actual')),
     notaGps, h('p'),
@@ -1172,13 +1204,14 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', 
       h('button', { class: 'boton sec', type: 'button', onclick: () => galeria.click() }, '🖼 Galería'),
       h('button', { class: 'boton sec', type: 'button', onclick: async () => {
         const r = await hacerFotosConMarca(carpeta);
-        for (const x of r?.fotos || []) fotos.push({ nombre: L.nombreFotoMovil(x.fecha).replace(/\.jpg$/, '_marca.jpg'), blob: x.blob, pie: '', url: URL.createObjectURL(x.blob), marca: true });
+        for (const x of r?.fotos || []) { ponerMomento(x.fecha); fotos.push({ nombre: L.nombreFotoMovil(x.fecha).replace(/\.jpg$/, '_marca.jpg'), blob: x.blob, pie: '', url: URL.createObjectURL(x.blob), marca: true }); }
         if (r?.fotos?.length) pintarFotos();
       } }, '📸 Foto con marca'),
       h('button', { class: 'boton sec', type: 'button', onclick: () => entradaVideo.click() }, '🎬 Vídeo'),
       h('button', { class: 'boton sec', type: 'button', onclick: async () => {
         const r = await grabarConMarca(carpeta);
         if (!r) return;
+        ponerMomento(r.inicio);
         videos.push({ nombre: L.nombreFotoMovil(r.inicio).replace(/\.jpg$/, '_marca.' + r.ext), blob: r.blob, pie: '', url: URL.createObjectURL(r.blob), esVideo: true, marca: true });
         pintarVideos();
       } }, '🎥 Vídeo con marca')),
@@ -1496,7 +1529,7 @@ function grabarConMarca(carpeta, { foto = false } = {}) {
 const MAX_SEGUNDOS_NOTA = 300;
 
 vistas.notaVoz = async ({ carpeta }) => {
-  const inicio = new Date();
+  let inicio = new Date(); // se vuelve a tomar justo al empezar a grabar (después del permiso del micrófono)
   const fotos = [];
   let gpsActual = null, grabador = null, flujo = null, wake = null, reloj = null, partes = [];
   let estadoNota = 'preparando'; // preparando → grabando → guardando → guardada
@@ -1651,6 +1684,8 @@ vistas.notaVoz = async ({ carpeta }) => {
   }
   grabador.ondataavailable = (ev) => { if (ev.data?.size) partes.push(ev.data); };
   grabador.onstop = () => { alParar().catch((e) => estado(main, 'Error al guardar la nota: ' + e.message, 'error')); };
+  inicio = new Date(); // HORA de la entrada y nombre del audio salen de este mismo instante
+  cab.textContent = `${L.fechaES(inicio)} · ${L.horaES(inicio)} (hora de inicio)`;
   grabador.start(1000); // trozos de 1 s: si algo falla, lo grabado hasta ahí no se pierde
   estadoNota = 'grabando';
   try { wake = await navigator.wakeLock?.request('screen'); } catch { /* sin bloqueo de pantalla */ }

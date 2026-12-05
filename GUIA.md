@@ -228,3 +228,12 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
   - **«✏ Corregir matrícula»** (o «Poner matrícula» si no tiene): una ventana pequeña donde escribes la matrícula correcta. En los identificados en campo, además, puedes elegir a qué vehículo de la ficha corresponde («unir a la ficha»).
 - Al corregir, todo lo anotado con la matrícula mala pasa a la buena, y la mala sale tachada en «Mal escritas (corregidas)». Nada se borra: queda constancia en el historial.
 - Los cambios se ven en la pestaña Vehículos cuando la entrada se ha subido (pulsa ↻ si hace falta).
+
+## Hora de las entradas (1.24)
+
+- **Nota de voz:** la hora es la del inicio de la grabación, la misma que va en el nombre del audio («Nota AAAA-MM-DD HH-MM-SS»).
+- **Entrada con foto o vídeo hecho desde la app** (📷 Cámara, 📸 Foto con marca, 🎥 Vídeo con marca): la hora de la primera foto o del inicio del vídeo.
+- **Solo texto:** la hora en que pulsas «Guardar». Mientras escribes, el campo Hora va siguiendo al reloj.
+- **Botones rápidos** (salida, inicio, fin, llegada): la hora en que pulsaste el botón.
+- **Si cambias la fecha o la hora a mano**, se guarda lo que escribas («Hora puesta a mano»). Lo mismo si pulsas «Usar la hora de la foto».
+- La hora nunca se toma del GPS: el GPS solo da la posición.
