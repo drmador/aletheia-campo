@@ -654,4 +654,20 @@ await prueba('vehículos de campo: correcciones de matrícula y matrícula descu
   assert.equal(L.textoVehiculo({ MATRICULA: '8798 DSD', CORRIGE: '8798 DSS' }), 'Vehículo identificado: 8798 DSD. Corrige la matrícula 8798 DSS (estaba mal).');
 });
 
+await prueba('fichas guardadas por Aletheia Gestión 8.x (o una versión desconocida) se aceptan y no se tocan', () => {
+  for (const version of ['8.1', '7.25.1', '99.0-beta']) {
+    const pc = { FECHA: '05/12/2026', HORA: '10:00', LUGAR: 'Calle Inventada 1', TEXTO: 'Del PC.', FOTOS: [], ordenador: 'PC' };
+    const ficha = { programa: 'Generador de Fichas', version, valores: { EXP_NUMERO: '99999', HISTORIAL: [pc], _DESCARTADAS: { HISTORIAL: [] } } };
+    assert.doesNotThrow(() => L.comprobarFicha(ficha));
+    const bytes = new TextEncoder().encode(JSON.stringify(ficha, null, 4));
+    const nueva = { FECHA: '06/12/2026', HORA: '13:20', LUGAR: '', TEXTO: 'Del móvil.', FOTOS: [] };
+    const r = L.añadirAlHistorialBytes(bytes, [nueva]);
+    const obj = JSON.parse(new TextDecoder().decode(r.bytes));
+    assert.equal(obj.version, version);
+    assert.equal(r.añadidas, 1);
+    assert.deepEqual(obj.valores.HISTORIAL[0], pc); // lo del PC, intacto
+    assert.equal(obj.valores.HISTORIAL.length, 2);
+  }
+});
+
 console.log(`\n${ok} pruebas superadas.`);
