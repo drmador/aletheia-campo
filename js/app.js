@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.25.0';
+const VERSION_APP = '1.25.1';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 

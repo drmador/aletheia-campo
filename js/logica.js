@@ -1001,8 +1001,7 @@ export function aplicarVehiculo(listaOriginal, op, descartadas, plantilla = []) 
     if (i < 0 && conFoto >= 0 && (!k || !claveMatricula(txtV(lista[conFoto]?.MATRICULA)) || claveMatricula(txtV(lista[conFoto].MATRICULA)) === k)) i = conFoto;
     if (i < 0) {
       // El PC lo borró de «Vehículos» (y lo apuntó en _DESCARTADAS): no se vuelve a añadir
-      const desc = descartadas?.DETALLE_VEHICULOS;
-      if (k && desc && claveMatricula(JSON.stringify(desc)).includes(k)) return { lista: listaOriginal, resultado: 'descartado', indice: -1, ignorados: [] };
+      if (vehiculoDescartado(descartadas?.DETALLE_VEHICULOS, cambios)) return { lista: listaOriginal, resultado: 'descartado', indice: -1, ignorados: [] };
       const claves = lista.length && lista[0] && typeof lista[0] === 'object' ? Object.keys(lista[0]) : ['FOTOS', ...plantilla.filter((c) => c !== 'FOTOS')];
       const v = {};
       for (const c of claves) v[c] = c === 'FOTOS' ? [] : '';
@@ -1025,6 +1024,29 @@ export function aplicarVehiculo(listaOriginal, op, descartadas, plantilla = []) 
   cambiados += ponFotos(v);
   if (!cambiados) return { lista: listaOriginal, resultado: 'ya-estaba', indice: i, ignorados };
   return { lista, resultado: 'aplicado', indice: i, ignorados, nuevo: esNuevo };
+}
+
+/**
+ * ¿El PC borró este vehículo? Formato del PC (7.x / 8.x):
+ *   "_DESCARTADAS": { "DETALLE_VEHICULOS": ["[\"MATRICULA\", \"1234ABC\"]", ...] }
+ * Cada elemento es un texto con un par JSON [campo, valor]. Se compara el valor del mismo campo
+ * (la matrícula sin espacios ni guiones; el resto en mayúsculas, sin acentos ni espacios).
+ * Si el vehículo tiene matrícula, solo cuenta la matrícula.
+ */
+export function vehiculoDescartado(desc, datos) {
+  if (!Array.isArray(desc) || !desc.length) return false;
+  const canon = (c, v) => (c === 'MATRICULA' ? claveMatricula(txtV(v)) : txtV(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ''));
+  for (const x of desc) {
+    let par = x;
+    if (typeof x === 'string') { try { par = JSON.parse(x); } catch { par = null; } }
+    if (!Array.isArray(par) || par.length < 2) continue;
+    const [campo, valor] = par;
+    if (typeof campo !== 'string' || !txtV(datos?.[campo]) || !txtV(valor)) continue;
+    // Un vehículo con matrícula se identifica solo por ella (que haya otro «Citroën» descartado no lo bloquea)
+    if (campo !== 'MATRICULA' && txtV(datos?.MATRICULA)) continue;
+    if (canon(campo, datos[campo]) === canon(campo, valor)) return true;
+  }
+  return false;
 }
 
 /** Reescribe en el texto de la ficha SOLO el valor de valores[clave] (el resto queda byte a byte). */

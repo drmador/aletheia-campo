@@ -698,7 +698,13 @@ await prueba('vehículos editados desde el móvil: solo lo cambiado, manda el PC
   r = L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '0000 XXX', MARCA: 'Otra', TITULAR: 'no se toca' } });
   assert.equal(r.resultado, 'ya-estaba');
   // descartado en el PC: no se vuelve a añadir
-  assert.equal(L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '5555 FFF' } }, { DETALLE_VEHICULOS: [{ MATRICULA: '5555FFF' }] }).resultado, 'descartado');
+  // formato real del PC: textos con un par JSON [campo, valor]
+  const desc = { DETALLE_VEHICULOS: ['["MATRICULA", "5555FFF"]', '["MARCA", "Citroën"]', 'no es json'] };
+  assert.equal(L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '5555 fff' } }, desc).resultado, 'descartado');
+  assert.equal(L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '5555 FF' } }, desc).resultado, 'aplicado'); // otra matrícula (antes coincidía por trozo)
+  assert.equal(L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MARCA: 'citroen' } }, desc).resultado, 'descartado');
+  assert.equal(L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '7777 GGG', MARCA: 'Seat' } }, desc).resultado, 'aplicado');
+  assert.equal(L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '8888 HHH', MARCA: 'Citroën' } }, desc).resultado, 'aplicado');
   // en bytes: solo cambia DETALLE_VEHICULOS y el resto queda igual
   const ficha = { programa: 'Generador de Fichas', version: '8.1', valores: { EXP_NUMERO: '99999', DETALLE_VEHICULOS: lista, HISTORIAL: [{ FECHA: '01/12/2026', HORA: '10:00', TEXTO: 'x' }] } };
   const bytes = new TextEncoder().encode(JSON.stringify(ficha, null, 4));
