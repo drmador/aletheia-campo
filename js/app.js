@@ -8,9 +8,9 @@ import { crearGraph } from './graph.js';
 import { crearOperaciones } from './operaciones.js';
 import * as L from './logica.js';
 import * as B from './bloqueo.js';
-import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa } from './vistas.js';
+import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.24.0';
+const VERSION_APP = '1.25.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -398,7 +398,8 @@ async function sincronizar() {
   // Las notas de voz que el detective aún está completando (lugar, fotos) esperan a que pulse «Listo».
   // Las entradas con vídeo sin subir esperan al Wi-Fi (si así está configurado), salvo que se pida subir con datos.
   const wifi = await hayWifi();
-  const lista = (await pendientes.todos()).filter((p) => !p.esperando && (wifi || p.conDatos || !tieneVideoSinSubir(p))).sort((a, b) => a.creado - b.creado);
+  // (los cambios de vehículo en conflicto no se reintentan solos: los decide el detective en la pestaña Vehículos)
+  const lista = (await pendientes.todos()).filter((p) => !p.esperando && !p.conflicto && (wifi || p.conDatos || !tieneVideoSinSubir(p))).sort((a, b) => a.creado - b.creado);
   if (!lista.length) { sincronizando = false; return actualizarChip(); }
   actualizarChip();
   let subidas = 0;
@@ -408,11 +409,12 @@ async function sincronizar() {
     for (const p of lista) {
       try {
         // (el último error se mantiene visible mientras se reintenta; desaparece solo al subir de verdad)
-        await ops.procesarPendiente(p, (q) => pendientes.guardar({ ...q }));
+        await (p.tipo === 'vehiculo' ? ops.procesarVehiculo : ops.procesarPendiente)(p, (q) => pendientes.guardar({ ...q }));
         await pendientes.quitar(p.id); // solo después de confirmar en OneDrive (ver operaciones.js)
         subidas++;
       } catch (e) {
         if (e instanceof auth.SesionCaducada) throw e;
+        if (e.conflicto) continue; // ya guardado como conflicto
         await pendientes.guardar({ ...p, error: e.message, intentos: (p.intentos || 0) + 1 });
         if (!enLinea()) break;
       }
@@ -612,9 +614,17 @@ vistas.expediente = async ({ carpeta, pestana = 'historial' }) => {
     if (pestana === 'pdf') return cuerpo.replaceChildren(vistaPdf(carpeta));
     if (!v) return cuerpo.replaceChildren(h('p', { class: 'vacio' }, enLinea() ? 'Cargando ficha…' : 'Esta ficha no está guardada en el móvil. Ábrela una vez con conexión.'));
     if (pestana === 'datos') cuerpo.replaceChildren(...[vistaDatos(v, (fotos) => rejillaFotos(carpeta, fotos), abrirPdf)].flat());
-    if (pestana === 'vehiculos') cuerpo.replaceChildren(
-      h('button', { class: 'boton ancho', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'vehiculo' }) }, '🚗 Añadir vehículo identificado'),
-      ...[vistaVehiculos(v, (fotos) => rejillaFotos(carpeta, fotos), abrirPdf, { alCompletar: (x) => ir('nuevaEntrada', { carpeta, tipo: 'vehiculo', ...x }), alCorregir: (x) => corregirMatricula(carpeta, v, x, pintar) })].flat());
+    if (pestana === 'vehiculos') {
+      const pendV = (await pendientes.todos()).filter((p) => p.carpetaId === carpeta.id && p.tipo === 'vehiculo').sort((a, b) => a.creado - b.creado);
+      cuerpo.replaceChildren(...[vistaVehiculos(v, (fotos) => rejillaFotos(carpeta, fotos), abrirPdf, {
+        pendientes: pendV,
+        alNuevo: () => ir('vehiculo', { carpeta }),
+        alEditar: (pos) => ir('vehiculo', { carpeta, pos }),
+        alDescartar: async (p) => { if (!confirm('¿Descartar este cambio del vehículo? Las fotos que ya se subieron se quedan en OneDrive (no se borra nada).')) return; await pendientes.quitar(p.id); pintar(); },
+        alComoNuevo: async (p) => { await pendientes.guardar({ ...p, accion: 'nuevo', conflicto: false, error: '', cambios: { ...(p.base || {}), ...p.cambios } }); sincronizar(); pintar(); },
+        alPasar: async (g) => { await pasarDeHistorial(carpeta, v, g); pintar(); },
+      })].flat());
+    }
     if (pestana === 'propiedades') cuerpo.replaceChildren(...[vistaPropiedades(v, (fotos) => rejillaFotos(carpeta, fotos))].flat());
     if (pestana === 'fotos') {
       const fotos = L.recogerFotos(v, null, NOMBRES_CAMPOS); // todas las fotos de la ficha (también las de datos nuevos del PC)
@@ -677,7 +687,7 @@ vistas.expediente = async ({ carpeta, pestana = 'historial' }) => {
 };
 
 async function vistaHistorial(carpeta, valores) {
-  const pend = (await pendientes.todos()).filter((p) => p.carpetaId === carpeta.id).sort((a, b) => b.creado - a.creado);
+  const pend = (await pendientes.todos()).filter((p) => p.carpetaId === carpeta.id && p.tipo !== 'vehiculo').sort((a, b) => b.creado - a.creado);
   // Más recientes arriba; si coinciden fecha y hora, la añadida después va primero
   const hist = (Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []).map((e, i) => [e, i])
     .sort(([a, ia], [b, ib]) => L.ordenEntrada(b).localeCompare(L.ordenEntrada(a)) || ib - ia).map(([e]) => e);
@@ -729,7 +739,7 @@ async function vistaHistorial(carpeta, valores) {
     h('button', { class: 'boton', onclick: () => ir('nuevaEntrada', { carpeta }) }, '＋ Nueva entrada'),
     h('button', { class: 'boton grabar', onclick: () => ir('notaVoz', { carpeta }) }, '🎙 Nota de voz')),
   h('div', { class: 'botones servicio' },
-    h('button', { class: 'boton sec ancho', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'vehiculo' }) }, '🚗 Vehículo identificado')),
+    h('button', { class: 'boton sec ancho', onclick: () => ir('vehiculo', { carpeta }) }, '🚗 Añadir vehículo')),
   h('div', { class: 'botones servicio' },
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'salida' }) }, '🏢 Salida del despacho'),
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'inicio' }) }, '▶ Inicio de servicio')),
@@ -1742,58 +1752,123 @@ vistas.ajustes = async () => {
 };
 vistas.cambiarPin = () => pantallaPin({ cambiar: true });
 
-// ---------------------------------------------------------------- corregir la matrícula de un vehículo
-// Ventana sencilla: matrícula correcta y, si es uno identificado en campo, a qué vehículo de la ficha corresponde.
-// Guarda una entrada con VEHICULO.CORRIGE (la mala) para que todo lo anterior pase a la buena. No borra nada.
-function corregirMatricula(carpeta, valores, { matricula = '', pos = null, marca = '', modelo = '', color = '' }, alTerminar) {
-  const vehsFicha = (Array.isArray(valores?.DETALLE_VEHICULOS) ? valores.DETALLE_VEHICULOS : []).map((v, k) => ({
-    pos: k + 1, matricula: String(v?.MATRICULA ?? '').trim(), marca: String(v?.MARCA ?? '').trim(), modelo: String(v?.MODELO ?? '').trim(), color: String(v?.COLOR ?? '').trim() }));
-  const desc = (v) => [v.matricula, [v.marca, v.modelo].filter(Boolean).join(' '), v.color].filter(Boolean).join(' · ');
-  const nueva = h('input', { placeholder: 'Matrícula correcta, ej. 1234 BCD', autocomplete: 'off', autocapitalize: 'characters', class: 'campo-matricula' });
-  const selFicha = pos ? null : h('select', {}, h('option', { value: '' }, 'No, es un vehículo nuevo'),
-    ...vehsFicha.map((v) => h('option', { value: String(v.pos) }, desc(v) || 'Vehículo ' + v.pos)));
-  const error = h('div', { class: 'estado error', hidden: true });
-  const cerrar = () => capa.remove();
-  const guardarC = async () => {
-    const buena = L.normalizarMatricula(nueva.value);
-    if (!buena) { error.hidden = false; error.textContent = 'Escribe la matrícula correcta.'; return; }
-    if (matricula && L.claveMatricula(buena) === L.claveMatricula(matricula) && !(selFicha && selFicha.value)) { error.hidden = false; error.textContent = 'Es la misma matrícula.'; return; }
-    const p = pos || Number(selFicha?.value) || null;
-    const vf = p ? vehsFicha.find((v) => v.pos === p) : null;
-    const veh = { MATRICULA: buena, MARCA: marca || vf?.marca, MODELO: modelo || vf?.modelo, COLOR: color || vf?.color,
-      ...(matricula && L.claveMatricula(buena) !== L.claveMatricula(matricula) ? { CORRIGE: matricula } : {}),
-      ...(vf ? { ORIGEN: 'ficha', FICHA_POS: vf.pos, FICHA_DESC: [vf.matricula, [vf.marca, vf.modelo].filter(Boolean).join(' '), vf.color].filter(Boolean).join(' · ') } : { ORIGEN: 'nuevo' }) };
-    const d = L.datosVehiculo(veh);
-    await guardarEntradaSencilla(carpeta, { TEXTO: L.textoVehiculo(d), VEHICULO: d });
-    cerrar();
-    alTerminar?.();
-  };
-  const capa = h('div', { class: 'capa-dialogo', role: 'dialog' }, h('div', { class: 'dialogo tarjeta' },
-    h('h3', {}, '✏ Corregir matrícula'),
-    matricula ? h('p', {}, 'Ahora: ', h('span', { class: 'matricula' }, matricula)) : h('p', {}, 'Ahora: sin matrícula'),
-    h('label', {}, 'Matrícula correcta'), nueva,
-    selFicha ? [h('label', {}, '¿Es uno de los vehículos de la ficha?'), selFicha] : null,
-    h('p', { class: 'sub' }, 'Todo lo anotado con la matrícula anterior pasará a la correcta. No se borra nada: queda constancia en el historial.'),
-    error,
-    h('div', { class: 'botones' }, h('button', { class: 'boton', type: 'button', onclick: guardarC }, 'Guardar'), h('button', { class: 'boton sec', type: 'button', onclick: cerrar }, 'Cancelar'))));
-  document.body.append(capa);
-  setTimeout(() => nueva.focus(), 50);
+// ---------------------------------------------------------------- vehículos de la ficha (desde 1.25)
+// El móvil edita «Vehículos» de la ficha directamente (no el historial). Cada cambio se guarda en el móvil
+// y se sube como los demás: solo se tocan los campos cambiados; si el PC cambió el mismo, manda el PC.
+const CAMPOS_V = [['MATRICULA', 'Matrícula'], ['MARCA', 'Marca'], ['MODELO', 'Modelo'], ['COLOR', 'Color'], ['OBSERVACIONES', 'Observaciones']];
+
+/** Cómo quedará el vehículo `pos` con los cambios del móvil que aún no se han subido (para seguir editando encima). */
+function vehiculoConPendientes(veh, pend) {
+  const v = { ...veh };
+  for (const p of pend) for (const [c, x] of Object.entries(p.cambios || {})) v[c] = x;
+  return v;
 }
 
-// Entrada sin fotos (correcciones, etc.): fecha y hora de ahora, y se sube como cualquier otra
-async function guardarEntradaSencilla(carpeta, campos) {
-  const ahora = new Date();
+async function guardarCambioVehiculo(carpeta, datos) {
   const cacheFicha = await cache.get('ficha:' + carpeta.id);
   await pendientes.guardar({
-    id: crypto.randomUUID(), creado: Date.now(), fase: 'fotos',
+    id: crypto.randomUUID(), creado: Date.now(), tipo: 'vehiculo', fase: 'fotos',
     driveId: carpeta.driveId, carpetaId: carpeta.id, numero: carpeta.numero, investigado: carpeta.investigado,
     fichaId: cacheFicha?.fichaId || null,
     expNumero: String(cacheFicha?.obj?.valores?.EXP_NUMERO ?? '').trim() || null,
-    entrada: { FECHA: L.fechaES(ahora), HORA: L.horaES(ahora), LUGAR: '', TEXTO: '', ...campos },
-    fotos: [], videos: [],
+    plantilla: PLANTILLA_VEHICULO, fotos: [], ...datos,
   });
   setTimeout(sincronizar, 300);
 }
+
+/** Pasa a «Vehículos» lo que versiones anteriores anotaron en el historial (las fotos ya están en OneDrive). */
+async function pasarDeHistorial(carpeta, valores, g) {
+  const lista = Array.isArray(valores?.DETALLE_VEHICULOS) ? valores.DETALLE_VEHICULOS : [];
+  const fotos = g.entradas.flatMap((x) => (Array.isArray(x.entrada.FOTOS) ? x.entrada.FOTOS : []).filter((f) => f?.ruta).map((f) => ({ ruta: f.ruta, pie: f.pie || '', sha256: f.sha256 })));
+  const datos = { MATRICULA: g.matricula || '', MARCA: g.marca || '', MODELO: g.modelo || '', COLOR: g.color || '' };
+  const etiqueta = g.pos ? 'pos:' + g.pos : 'mat:' + (g.matricula || g.marca + g.modelo);
+  if (g.pos && lista[g.pos - 1]) {
+    const veh = lista[g.pos - 1];
+    const base = Object.fromEntries(CAMPOS_V.map(([c]) => [c, String(veh[c] ?? '').trim()]));
+    // Solo se rellenan los campos vacíos de la ficha, salvo la matrícula si en campo se descubrió o corrigió
+    const cambios = {};
+    for (const [c, x] of Object.entries(datos)) if (x && (!base[c] || (c === 'MATRICULA' && L.claveMatricula(x) !== L.claveMatricula(base[c])))) cambios[c] = x;
+    await guardarCambioVehiculo(carpeta, { accion: 'editar', pos: g.pos, base, cambios, fotos, deHistorial: etiqueta });
+  } else {
+    await guardarCambioVehiculo(carpeta, { accion: 'nuevo', base: {}, cambios: Object.fromEntries(Object.entries(datos).filter(([, x]) => x)), fotos, deHistorial: etiqueta });
+  }
+}
+
+// Pantalla para añadir un vehículo nuevo o editar uno de la ficha (matrícula, marca, modelo, color, observaciones y fotos)
+vistas.vehiculo = async ({ carpeta, pos = null }) => {
+  const cacheFicha = await cache.get('ficha:' + carpeta.id);
+  const valores = cacheFicha?.obj?.valores || {};
+  const lista = Array.isArray(valores.DETALLE_VEHICULOS) ? valores.DETALLE_VEHICULOS : [];
+  const vehFicha = pos ? lista[pos - 1] : null;
+  const main = pantalla(vehFicha ? 'Editar vehículo' : 'Añadir vehículo', { atras: true });
+  if (pos && !vehFicha) { estado(main, 'Ese vehículo ya no está en la ficha guardada en el móvil. Vuelve atrás y pulsa ↻.', 'error'); return; }
+  const pendV = (await pendientes.todos()).filter((p) => p.tipo === 'vehiculo' && p.carpetaId === carpeta.id && p.accion === 'editar' && p.pos === pos && !p.conflicto).sort((a, b) => a.creado - b.creado);
+  const actual = vehFicha ? vehiculoConPendientes(vehFicha, pendV) : {};
+  const base = Object.fromEntries(CAMPOS_V.map(([c]) => [c, String(actual[c] ?? '').trim()]));
+  const inputs = Object.fromEntries(CAMPOS_V.map(([c]) => [c, c === 'OBSERVACIONES'
+    ? h('textarea', { value: base[c], placeholder: 'Dónde suele estar, quién lo conduce, etc.' })
+    : h('input', { value: base[c], autocomplete: 'off', ...(c === 'MATRICULA' ? { class: 'campo-matricula', autocapitalize: 'characters', placeholder: 'Ej. 1234 BCD' } : {}) })]));
+  const avisoMat = h('div', { class: 'sub' });
+  inputs.MATRICULA.addEventListener('blur', () => { if (L.claveMatricula(inputs.MATRICULA.value) !== L.claveMatricula(base.MATRICULA)) inputs.MATRICULA.value = L.normalizarMatricula(inputs.MATRICULA.value); });
+  inputs.MATRICULA.addEventListener('input', () => {
+    const k = L.claveMatricula(inputs.MATRICULA.value);
+    const i = k ? lista.findIndex((v, n) => n !== (pos || 0) - 1 && L.claveMatricula(String(v?.MATRICULA ?? '')) === k) : -1;
+    avisoMat.replaceChildren(...(i >= 0 ? ['Esa matrícula ya está en otro vehículo de la ficha. ',
+      h('button', { type: 'button', class: 'enlace', onclick: () => ir('vehiculo', { carpeta, pos: i + 1 }, { reemplazar: true }) }, 'Editar ese vehículo')] : []));
+  });
+
+  // Fotos: las que ya tiene (solo se ven) y las nuevas (cámara, galería, foto con marca)
+  const fotos = [];
+  const rejilla = h('div', { class: 'rejilla grande' });
+  const camara = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
+  const galeria = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const pintarFotos = () => rejilla.replaceChildren(...fotos.map((f, i) => h('div', {},
+    h('div', { class: 'mini' }, h('img', { src: f.url, alt: '' }),
+      h('button', { class: 'quitar', type: 'button', 'aria-label': 'Quitar foto', onclick: () => { URL.revokeObjectURL(f.url); fotos.splice(i, 1); pintarFotos(); } }, '✕')),
+    h('input', { placeholder: 'Pie (opcional)', value: f.pie, oninput: (e) => { f.pie = e.target.value; } }))));
+  const añadir = (files) => { for (const file of files) fotos.push({ nombre: L.nombreFotoMovil(new Date()).replace(/\.jpg$/, '.' + extension(file)), blob: file, pie: '', url: URL.createObjectURL(file) }); pintarFotos(); };
+  camara.addEventListener('change', () => { añadir(camara.files); camara.value = ''; });
+  galeria.addEventListener('change', () => { añadir(galeria.files); galeria.value = ''; });
+  const yaTiene = vehFicha && Array.isArray(vehFicha.FOTOS) && vehFicha.FOTOS.length ? rejillaFotos(carpeta, vehFicha.FOTOS.map((f) => (typeof f === 'string' ? { ruta: f, pie: '' } : f))) : null;
+
+  const guardar = h('button', { class: 'boton ancho', type: 'button' }, 'Guardar');
+  guardar.onclick = async () => {
+    // La matrícula se escribe «1234 BCD», salvo que sea la misma que ya tenía (entonces se deja como está en la ficha)
+    const matIgual = L.claveMatricula(inputs.MATRICULA.value) === L.claveMatricula(base.MATRICULA);
+    const valoresNuevos = Object.fromEntries(CAMPOS_V.map(([c]) => [c, (c === 'MATRICULA' ? (matIgual ? base.MATRICULA : L.normalizarMatricula(inputs[c].value)) : inputs[c].value).trim()]));
+    const cambios = Object.fromEntries(Object.entries(valoresNuevos).filter(([c, x]) => x !== base[c]));
+    if (!Object.keys(cambios).length && !fotos.length) return estado(main, vehFicha ? 'No has cambiado nada.' : 'Pon al menos la matrícula, la marca o el modelo, o añade una foto.', 'error');
+    guardar.disabled = true;
+    for (const f of fotos) f.sha256 = await L.huellaSha256(f.blob);
+    await guardarCambioVehiculo(carpeta, {
+      accion: vehFicha ? 'editar' : 'nuevo', pos, base: vehFicha ? base : {}, cambios,
+      fotos: fotos.map((f) => ({ nombre: f.nombre, blob: f.blob, pie: (f.pie || '').trim(), sha256: f.sha256 })),
+    });
+    antesDeSalir = null;
+    history.back();
+  };
+  antesDeSalir = () => (!fotos.length && CAMPOS_V.every(([c]) => inputs[c].value.trim() === base[c])) || confirm('¿Salir sin guardar los cambios del vehículo?');
+
+  main.append(...[
+    pendV.length ? h('p', { class: 'sub' }, '⏳ Este vehículo tiene cambios del móvil aún sin subir: ya se muestran aquí.') : null,
+    h('label', {}, 'Matrícula'), inputs.MATRICULA, avisoMat,
+    h('div', { class: 'fila2' }, h('div', {}, h('label', {}, 'Marca'), inputs.MARCA), h('div', {}, h('label', {}, 'Modelo'), inputs.MODELO)),
+    h('label', {}, 'Color'), inputs.COLOR,
+    h('label', {}, 'Observaciones'), inputs.OBSERVACIONES,
+    yaTiene ? [h('label', {}, 'Fotos que ya tiene'), yaTiene] : null,
+    h('label', {}, vehFicha ? 'Añadir fotos' : 'Fotos'),
+    h('div', { class: 'botones' },
+      h('button', { class: 'boton sec', type: 'button', onclick: () => camara.click() }, '📷 Cámara'),
+      h('button', { class: 'boton sec', type: 'button', onclick: () => galeria.click() }, '🖼 Galería'),
+      h('button', { class: 'boton sec', type: 'button', onclick: async () => {
+        const r = await hacerFotosConMarca(carpeta);
+        for (const x of r?.fotos || []) fotos.push({ nombre: L.nombreFotoMovil(x.fecha).replace(/\.jpg$/, '_marca.jpg'), blob: x.blob, pie: '', url: URL.createObjectURL(x.blob) });
+        if (r?.fotos?.length) pintarFotos();
+      } }, '📸 Foto con marca')),
+    camara, galeria, rejilla, h('p'),
+    guardar,
+    h('p', { class: 'sub' }, 'Se guarda directamente en «Vehículos» de la ficha (no en el historial). Solo se cambia lo que toques; si el PC cambió lo mismo mientras tanto, se queda lo del PC. Las fotos solo se añaden: quitarlas se hace en el PC.')].flat().filter(Boolean));
+};
 
 // ---------------------------------------------------------------- historiales guardados en el móvil
 // Para «Mi día» y los avisos: el historial de cada ficha guardada en el móvil más sus entradas pendientes.
@@ -1810,7 +1885,7 @@ async function historialesGuardados() {
     if (!carpeta) continue;
     out.set(id, { carpeta, entradas: Array.isArray(f?.obj?.valores?.HISTORIAL) ? [...f.obj.valores.HISTORIAL] : [] });
   }
-  for (const p of pend.sort((a, b) => a.creado - b.creado)) {
+  for (const p of pend.filter((x) => x.tipo !== 'vehiculo').sort((a, b) => a.creado - b.creado)) {
     if (!out.has(p.carpetaId)) {
       const carpeta = dir.find((x) => x.id === p.carpetaId) || { id: p.carpetaId, driveId: p.driveId, numero: p.numero, investigado: p.investigado, name: p.numero };
       out.set(p.carpetaId, { carpeta, entradas: [] });

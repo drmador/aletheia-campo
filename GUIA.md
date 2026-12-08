@@ -214,21 +214,6 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - **📅 Mi día:** botón en la lista de expedientes. Resume una fecha (◀ ▶ para cambiar de día): servicios, horas, km facturables, entradas y fotos de cada expediente, con el total del día. Incluye los expedientes abiertos en el móvil en los últimos 30 días y lo pendiente de subir.
 - **🔎 Buscar en el historial:** encima de las entradas de cada expediente. Busca por texto, lugar, matrícula (con o sin espacio o guion), km, fecha o pie de foto.
 
-## Vehículo identificado (1.21)
-
-- **🚗 Vehículo identificado:** botón en el historial y en la pestaña **Vehículos**. Pones matrícula, marca, modelo y color, y añades fotos (cámara, galería o foto con marca). Las notas son opcionales.
-- **Si es uno que ya tienes**, tócalo en la lista de arriba (o pulsa «＋ Añadir fotos o datos de este vehículo» en su tarjeta): se rellenan sus datos y queda marcado como «ya está en la ficha». Funciona también con los vehículos de la ficha **sin matrícula**: si la descubres, escríbela y quedará como matrícula nueva de ese vehículo. «Empezar de cero» lo vuelve a dejar como vehículo nuevo.
-- Se guarda como una entrada del historial (con `VEHICULO` dentro), así que nunca se toca la parte de «Vehículos» de la ficha: lo pasa el programa del PC.
-- En la pestaña **Vehículos** verás, en cada vehículo, lo «Visto en campo», y aparte los «Identificados en campo» que aún no están en la ficha. Sus matrículas aparecen también en los botones de matrícula de «Nueva entrada».
-
-## Corregir una matrícula (1.23)
-
-- En la pestaña **Vehículos**, cada vehículo tiene dos botones:
-  - **«＋ Añadir fotos o notas»**: añade fotos y notas a ese vehículo. Su matrícula no se puede cambiar ahí (así no se duplican vehículos).
-  - **«✏ Corregir matrícula»** (o «Poner matrícula» si no tiene): una ventana pequeña donde escribes la matrícula correcta. En los identificados en campo, además, puedes elegir a qué vehículo de la ficha corresponde («unir a la ficha»).
-- Al corregir, todo lo anotado con la matrícula mala pasa a la buena, y la mala sale tachada en «Mal escritas (corregidas)». Nada se borra: queda constancia en el historial.
-- Los cambios se ven en la pestaña Vehículos cuando la entrada se ha subido (pulsa ↻ si hace falta).
-
 ## Hora de las entradas (1.24)
 
 - **Nota de voz:** la hora es la del inicio de la grabación, la misma que va en el nombre del audio («Nota AAAA-MM-DD HH-MM-SS»).
@@ -237,3 +222,13 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - **Botones rápidos** (salida, inicio, fin, llegada): la hora en que pulsaste el botón.
 - **Si cambias la fecha o la hora a mano**, se guarda lo que escribas («Hora puesta a mano»). Lo mismo si pulsas «Usar la hora de la foto».
 - La hora nunca se toma del GPS: el GPS solo da la posición.
+
+## Vehículos (1.25): se editan directamente en la ficha
+
+- En la pestaña **Vehículos**: **«＋ Añadir vehículo»** y, en cada vehículo, **«✏ Editar o añadir fotos»**. Desde el historial, **«🚗 Añadir vehículo»**.
+- Puedes cambiar **matrícula, marca, modelo, color y observaciones**, y **añadir fotos** (cámara, galería o foto con marca). Se guarda en «Vehículos» de la ficha, **no en el historial**.
+- Solo se cambia lo que tocas. Si el PC cambió ese mismo dato mientras tanto, **se queda lo del PC** y se apunta en el registro de actividad («cambios no aplicados (manda el PC)»).
+- Las fotos solo se añaden; quitar fotos o vehículos se hace en el PC.
+- Si el PC quitó el vehículo antes de que subiera tu cambio, sale «⚠ No se pudo aplicar» con dos opciones: **Añadir como vehículo nuevo** o **Descartar el cambio**.
+- Lo que las versiones 1.21–1.24 anotaron en el historial aparece en **«Anotados en el historial»**, con el botón **«⤵ Pasar a Vehículos»**. Esas entradas del historial no se borran desde el móvil: bórralas en el PC si quieres.
+- Cada cambio queda en el **Registro de actividad** («Vehículo añadido» / «Vehículo modificado», con lo que cambió y las huellas de las fotos).

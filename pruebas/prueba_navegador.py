@@ -784,115 +784,125 @@ with sync_playwright() as pw:
     pag.locator('.lista li', has_text='0440').click()
     pag.locator('header h1', has_text='0440').wait_for()
 
-    # --- Vehículo identificado en campo: uno nuevo y otro que ya estaba en la ficha ---
+    # --- Vehículos editados desde el móvil (1.25): van a «Vehículos» de la ficha, no al historial ---
     def foto_marca():
         pag.get_by_text('📸 Foto con marca').click()
         pag.wait_for_function("document.querySelector('.capa-grabadora .peligro') && !document.querySelector('.capa-grabadora .peligro').disabled")
         pag.get_by_role('button', name='📸 Hacer foto').click()
         pag.get_by_role('button', name='Listo (1)').click()
         pag.wait_for_selector('.capa-grabadora', state='detached')
-    def esperar_entrada(cond):
-        for _ in range(160):
-            e = next((x for x in json.loads(archivos[json_ruta])['valores']['HISTORIAL'] if cond(x)), None)
-            if e: return e
+    def ficha40(): return json.loads(archivos[json_ruta])
+    def esperar(cond, que='el cambio'):
+        for _ in range(200):
+            f = ficha40()
+            r = cond(f)
+            if r: return r
             pag.wait_for_timeout(250)
-        raise AssertionError('no llegó la entrada')
-    pag.get_by_role('button', name='🚗 Vehículo identificado').click()
-    pag.locator('header h1', has_text='Vehículo identificado').wait_for()
+        pend = pag.evaluate('''() => new Promise((ok) => { const r = indexedDB.open('aletheia-campo'); r.onsuccess = () => { const q = r.result.transaction('pendientes').objectStore('pendientes').getAll(); q.onsuccess = () => ok(q.result.map((p) => [p.tipo, p.accion, p.error, p.conflicto, JSON.stringify(p.base), JSON.stringify(p.cambios)])); }; })''')
+        raise AssertionError('no llegó ' + que + ' · pendientes: ' + repr(pend))
+    def vehs(f): return f['valores'].get('DETALLE_VEHICULOS') or []
+    def por_mat(f, m): return next((v for v in vehs(f) if v.get('MATRICULA') == m), None)
+    def reg40(): return archivos[f'{carpeta_exp}/Registro de actividad 0440.txt'].decode()
+    hist_antes = ficha40()['valores']['HISTORIAL']
+
+    # 1) Vehículo nuevo
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.get_by_role('button', name='＋ Añadir vehículo').click()
+    pag.locator('header h1', has_text='Añadir vehículo').wait_for()
     pag.locator('.campo-matricula').fill('9876bcd')
-    pag.get_by_placeholder('Ej. Seat').fill('Renault')
-    pag.get_by_placeholder('Ej. León').fill('Clio')
-    pag.get_by_placeholder('Ej. gris').fill('blanco')
-    assert pag.locator('.campo-matricula').input_value() == '9876 BCD'
-    pag.get_by_text('Vehículo nuevo: el PC podrá pasarlo', exact=False).wait_for()
-    pag.get_by_placeholder('Dónde estaba', exact=False).fill('Aparcado frente al portal (inventado).')
+    pag.locator('.fila2 input').first.fill('Renault')
+    pag.locator('.fila2 input').nth(1).fill('Clio')
+    pag.locator('label:text-is("Color") + input').fill('blanco')
+    pag.locator('label:text-is("Observaciones") + textarea').fill('Aparcado frente al portal (inventado).')
     foto_marca()
-    foto('38-vehiculo-identificado.png')
-    pag.get_by_text('Guardar entrada').click()
-    vn = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('MATRICULA') == '9876 BCD')
-    assert vn['VEHICULO'] == {'MATRICULA': '9876 BCD', 'MARCA': 'Renault', 'MODELO': 'Clio', 'COLOR': 'blanco', 'ORIGEN': 'nuevo'}, vn['VEHICULO']
-    assert vn['TEXTO'] == 'Vehículo identificado: 9876 BCD · Renault Clio · blanco. Aparcado frente al portal (inventado).', vn['TEXTO']
-    assert len(vn['FOTOS']) == 1 and vn['ordenador'] == 'Móvil'
+    assert 'null' not in pag.locator('main').inner_text()
+    foto('38-vehiculo-nuevo.png')
+    pag.get_by_role('button', name='Guardar', exact=True).click()
+    vn = esperar(lambda f: por_mat(f, '9876 BCD'), 'el vehículo nuevo')
+    assert vn['MARCA'] == 'Renault' and vn['MODELO'] == 'Clio' and vn['COLOR'] == 'blanco' and vn['OBSERVACIONES'] == 'Aparcado frente al portal (inventado).', vn
+    assert len(vn['FOTOS']) == 1 and vn['FOTOS'][0]['ruta'].endswith('_marca.jpg') and len(vn['FOTOS'][0]['sha256']) == 64, vn['FOTOS']
+    primero = vehs(ficha40())[0]
+    assert [k for k in vn if k in primero] == list(primero.keys()) and vn['TITULAR'] == '', list(vn.keys())  # mismo formato que los del PC
+    assert ficha40()['valores']['HISTORIAL'] == hist_antes, 'el historial no se toca'
+    esperar(lambda f: 'Vehículo añadido\t9876 BCD' in reg40() or 'Vehículo añadido' in reg40(), 'la línea del registro')
+
+    # 2) Editar uno de la ficha (0000XXX): color y una foto; lo demás queda igual
+    v0 = por_mat(ficha40(), '0000XXX')
+    pag.get_by_label('Actualizar').click()
     pag.get_by_role('tab', name='Vehículos').click()
-    pag.get_by_text('Identificados en campo', exact=False).wait_for(timeout=15000)
-    pag.locator('.vehiculo-campo', has_text='9876 BCD').wait_for()
-    # Completar el que ya estaba en la ficha (0000XXX)
-    pag.locator('section.tarjeta', has_text='0000XXX').get_by_role('button', name='＋ Añadir fotos o notas').click()
-    pag.locator('header h1', has_text='Vehículo identificado').wait_for()
+    pag.locator('section.tarjeta', has_text='0000XXX').get_by_role('button', name='✏ Editar o añadir fotos').click()
+    pag.locator('header h1', has_text='Editar vehículo').wait_for()
     assert pag.locator('.campo-matricula').input_value() == '0000XXX'
-    pag.get_by_text('✓ Vehículo de la ficha (0000XXX)', exact=False).wait_for()
-    assert pag.get_by_placeholder('Ej. Seat').input_value() == 'Marca X'
+    pag.get_by_text('Fotos que ya tiene').wait_for()
+    assert 'null' not in pag.locator('main').inner_text() and 'object' not in pag.locator('main').inner_text()
+    foto('40-editar-vehiculo.png')
+    pag.locator('label:text-is("Color") + input').fill('Negro')
     foto_marca()
-    pag.get_by_text('Guardar entrada').click()
-    vf = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('ORIGEN') == 'ficha')
-    assert vf['VEHICULO']['MATRICULA'] == '0000XXX' and vf['TEXTO'].startswith('Vehículo de la ficha visto: 0000XXX · Marca X Modelo Y · Gris.'), vf
-    pag.get_by_role('tab', name='Vehículos').click()
-    pag.locator('section.tarjeta', has_text='0000XXX').get_by_text('Visto en campo (1)').wait_for(timeout=15000)
-    foto('39-vehiculos-campo.png')
-    pag.get_by_role('tab', name='Historial').click()
-    print('Vehículos de campo:', vn['VEHICULO']['MATRICULA'], vf['VEHICULO']['ORIGEN'])
+    pag.get_by_role('button', name='Guardar', exact=True).click()
+    ve = esperar(lambda f: (lambda v: v if v and v['COLOR'] == 'Negro' else None)(por_mat(f, '0000XXX')), 'el color')
+    assert len(ve['FOTOS']) == len(v0['FOTOS']) + 1 and ve['FOTOS'][:len(v0['FOTOS'])] == v0['FOTOS']
+    assert {k: x for k, x in ve.items() if k not in ('COLOR', 'FOTOS')} == {k: x for k, x in v0.items() if k not in ('COLOR', 'FOTOS')}
+    esperar(lambda f: 'COLOR: «Gris» → «Negro»' in reg40(), 'el registro del cambio')
 
-    # Vehículo de la ficha SIN matrícula: también se puede completar (y ponerle la matrícula que se descubra)
-    f40 = json.loads(archivos[json_ruta])
-    f40['valores']['DETALLE_VEHICULOS'].append({'MARCA': 'Citroën', 'MODELO': 'C4', 'COLOR': 'Gris', 'OBSERVACIONES': 'Por confirmar (inventado).'})
-    archivos[json_ruta] = json.dumps(f40, indent=4, ensure_ascii=False).encode()
+    # 3) El PC cambia el mismo campo mientras tanto: manda el PC (y se apunta)
     pag.get_by_label('Actualizar').click()
     pag.get_by_role('tab', name='Vehículos').click()
-    tarjeta_sin = pag.locator('section.tarjeta', has_text='Sin matrícula')
-    tarjeta_sin.wait_for(timeout=15000)
-    tarjeta_sin.get_by_role('button', name='＋ Añadir fotos o notas').click()
-    pag.locator('header h1', has_text='Vehículo identificado').wait_for()
-    assert pag.get_by_placeholder('Ej. Seat').input_value() == 'Citroën' and pag.locator('.campo-matricula').input_value() == ''
-    pag.get_by_text('Vehículo de la ficha (Citroën C4 · Gris, sin matrícula)', exact=False).wait_for()
+    pag.locator('section.tarjeta', has_text='0000XXX').get_by_role('button', name='✏ Editar o añadir fotos').click()
+    pag.locator('header h1', has_text='Editar vehículo').wait_for()
+    f = ficha40(); por_mat(f, '0000XXX')['COLOR'] = 'Rojo (PC)'
+    archivos[json_ruta] = json.dumps(f, indent=4, ensure_ascii=False).encode()
+    pag.locator('label:text-is("Color") + input').fill('Azul')
+    pag.locator('label:text-is("Observaciones") + textarea').fill('Visto en el taller (inventado).')
+    pag.get_by_role('button', name='Guardar', exact=True).click()
+    vc = esperar(lambda f: (lambda v: v if v and v.get('OBSERVACIONES') == 'Visto en el taller (inventado).' else None)(por_mat(f, '0000XXX')), 'las observaciones')
+    assert vc['COLOR'] == 'Rojo (PC)', vc['COLOR']
+    esperar(lambda f: 'cambios no aplicados (manda el PC)' in reg40() and 'COLOR' in reg40().split('cambios no aplicados (manda el PC)')[-1], 'el aviso de conflicto')
+
+    # 4) Uno de la ficha SIN matrícula: se le pone la que se descubre
+    f = ficha40(); f['valores']['DETALLE_VEHICULOS'].append({**{k: '' for k in v0}, 'FOTOS': [], 'MARCA': 'Citroën', 'MODELO': 'C4', 'COLOR': 'Gris'})
+    archivos[json_ruta] = json.dumps(f, indent=4, ensure_ascii=False).encode()
+    pag.get_by_label('Actualizar').click()
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.locator('section.tarjeta', has_text='Citroën C4').get_by_role('button', name='✏ Editar o añadir fotos').click()
     pag.locator('.campo-matricula').fill('4321cdf')
-    pag.get_by_text('la matrícula que pongas quedará como suya', exact=False).wait_for()
-    foto('40-vehiculo-sin-matricula.png')
-    pag.get_by_text('Guardar entrada').click()
-    vs = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('FICHA_POS') == 2)
-    assert vs['VEHICULO'] == {'MATRICULA': '4321 CDF', 'MARCA': 'Citroën', 'MODELO': 'C4', 'COLOR': 'Gris', 'ORIGEN': 'ficha', 'FICHA_POS': 2, 'FICHA_DESC': 'Citroën C4 · Gris'}, vs['VEHICULO']
-    assert vs['TEXTO'] == 'Vehículo de la ficha visto (Citroën C4 · Gris, sin matrícula en la ficha): 4321 CDF · Citroën C4 · Gris.', vs['TEXTO']
-    pag.get_by_role('tab', name='Vehículos').click()
-    tarjeta_c4 = pag.locator('section.tarjeta', has_text='Citroën C4')
-    tarjeta_c4.get_by_text('Visto en campo (1)').wait_for(timeout=15000)
-    assert '4321 CDF' in tarjeta_c4.inner_text() and 'vista en campo' in tarjeta_c4.inner_text()
-    assert pag.locator('.vehiculo-campo', has_text='4321 CDF').count() == 0  # va en su tarjeta, no como nuevo
-    pag.get_by_role('tab', name='Historial').click()
+    pag.get_by_role('button', name='Guardar', exact=True).click()
+    vs = esperar(lambda f: por_mat(f, '4321 CDF'), 'la matrícula descubierta')
+    assert vs['MARCA'] == 'Citroën' and len(vehs(ficha40())) == len(vehs(f)), 'no se duplica'
 
-    # Corregir una matrícula mal escrita (9876 BCD → 9876 BCF) con «✏ Corregir matrícula»: no crea otro vehículo
-    pag.get_by_role('tab', name='Vehículos').click()
-    # En «Añadir fotos o notas» la matrícula no se puede cambiar (así no se duplican vehículos)
-    pag.locator('.vehiculo-campo', has_text='9876 BCD').get_by_role('button', name='＋ Añadir fotos o notas').click()
-    pag.locator('header h1', has_text='Vehículo identificado').wait_for()
-    assert pag.locator('.campo-matricula').get_attribute('readonly') is not None
-    pag.get_by_text('usa «✏ Corregir matrícula»', exact=False).wait_for()
-    pag.get_by_label('Atrás').click()
-    pag.get_by_role('tab', name='Vehículos').click()
-    pag.locator('.vehiculo-campo', has_text='9876 BCD').get_by_role('button', name='✏ Corregir matrícula o unir a la ficha').click()
-    pag.locator('.dialogo .campo-matricula').fill('9876bcf')
-    foto('41-corregir-matricula.png')
-    pag.locator('.dialogo').get_by_role('button', name='Guardar').click()
-    pag.wait_for_selector('.capa-dialogo', state='detached')
-    vc = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('CORRIGE') == '9876 BCD')
-    assert vc['VEHICULO'] == {'MATRICULA': '9876 BCF', 'MARCA': 'Renault', 'MODELO': 'Clio', 'COLOR': 'blanco', 'ORIGEN': 'nuevo', 'CORRIGE': '9876 BCD'}, vc['VEHICULO']
-    assert vc['TEXTO'] == 'Vehículo identificado: 9876 BCF · Renault Clio · blanco. Corrige la matrícula 9876 BCD (estaba mal).', vc['TEXTO']
+    # 5) Lo anotado en el historial por versiones anteriores se pasa a «Vehículos» con un toque
+    f = ficha40()
+    ruta_vieja = fm['FOTOS'][1]['ruta']  # una foto que ya está en OneDrive y en ningún vehículo
+    f['valores']['HISTORIAL'].append({'FECHA': '03/12/2026', 'HORA': '09:29', 'LUGAR': 'Calle Inventada 2', 'TEXTO': 'Vehículo identificado: 5555 FFF · Seat Ibiza · rojo.', 'FOTOS': [{'ruta': ruta_vieja, 'pie': ''}], 'VEHICULO': {'MATRICULA': '5555 FFF', 'MARCA': 'Seat', 'MODELO': 'Ibiza', 'COLOR': 'rojo', 'ORIGEN': 'nuevo'}, 'ordenador': 'Móvil'})
+    archivos[json_ruta] = json.dumps(f, indent=4, ensure_ascii=False).encode()
     pag.get_by_label('Actualizar').click()
     pag.get_by_role('tab', name='Vehículos').click()
-    pag.locator('.vehiculo-campo', has_text='9876 BCF').wait_for(timeout=15000)
-    assert pag.locator('.vehiculo-campo').count() == 1, pag.locator('.vehiculo-campo').count()
-    assert 'Mal escritas (corregidas): 9876 BCD' in pag.locator('.vehiculo-campo').inner_text()
-    # Y unirlo a un vehículo de la ficha (el Citroën, que ya tiene 4321 CDF vista en campo): pasa a su tarjeta
-    pag.locator('.vehiculo-campo', has_text='9876 BCF').get_by_role('button', name='✏ Corregir matrícula o unir a la ficha').click()
-    pag.locator('.dialogo .campo-matricula').fill('9876 BCF')
-    pag.locator('.dialogo select').select_option(label='0000XXX · Marca X Modelo Y · Gris')
-    pag.locator('.dialogo').get_by_role('button', name='Guardar').click()
-    pag.wait_for_selector('.capa-dialogo', state='detached')
-    vu = esperar_entrada(lambda x: (x.get('VEHICULO') or {}).get('ORIGEN') == 'ficha' and x['VEHICULO'].get('MATRICULA') == '9876 BCF')
-    assert vu['VEHICULO']['FICHA_POS'] == 1 and 'CORRIGE' not in vu['VEHICULO'], vu['VEHICULO']
+    pag.get_by_text('Anotados en el historial (versión anterior de la app)').wait_for(timeout=15000)
+    foto('39-vehiculos-historial-viejo.png')
+    pag.locator('.vehiculo-campo', has_text='5555 FFF').get_by_role('button', name='⤵ Pasar a Vehículos de la ficha').click()
+    vp = esperar(lambda f: por_mat(f, '5555 FFF'), 'el vehículo pasado del historial')
+    assert vp['MARCA'] == 'Seat' and vp['FOTOS'][0]['ruta'] == ruta_vieja, vp
     pag.get_by_label('Actualizar').click()
     pag.get_by_role('tab', name='Vehículos').click()
-    pag.locator('section.tarjeta', has_text='0000XXX').get_by_text('9876 BCF', exact=False).first.wait_for(timeout=15000)
-    assert pag.locator('.vehiculo-campo').count() == 0
-    foto('42-matricula-corregida.png')
+    pag.locator('section.tarjeta', has_text='5555 FFF').wait_for(timeout=15000)
+    pag.wait_for_timeout(300)
+    assert pag.get_by_text('Anotados en el historial (versión anterior de la app)').count() == 0
+
+    # 6) El PC quitó el vehículo antes de que subiera el cambio: no se toca nada y se puede decidir
+    pag.locator('section.tarjeta', has_text='4321 CDF').get_by_role('button', name='✏ Editar o añadir fotos').click()
+    pag.locator('header h1', has_text='Editar vehículo').wait_for()
+    f = ficha40(); f['valores']['DETALLE_VEHICULOS'] = [v for v in vehs(f) if v.get('MATRICULA') != '4321 CDF']
+    archivos[json_ruta] = json.dumps(f, indent=4, ensure_ascii=False).encode()
+    pag.locator('label:text-is("Color") + input').fill('Verde')
+    pag.get_by_role('button', name='Guardar', exact=True).click()
+    pag.get_by_role('tab', name='Vehículos').click()
+    pag.get_by_text('⚠ No se pudo aplicar').wait_for(timeout=20000)
+    foto('41-vehiculo-conflicto.png')
+    assert por_mat(ficha40(), '4321 CDF') is None
+    pag.once('dialog', lambda d: d.accept())
+    pag.get_by_role('button', name='Descartar el cambio').click()
+    pag.wait_for_selector('text=⚠ No se pudo aplicar', state='detached')
+    assert ficha40()['valores']['HISTORIAL'][:len(hist_antes)] == hist_antes
+    print('Vehículos desde el móvil: nuevo, editado, conflicto (manda el PC), matrícula descubierta, pasado del historial y vehículo quitado por el PC')
     pag.get_by_role('tab', name='Historial').click()
 
     # --- Atajo del icono: ?accion=entrada → directo a «Nueva entrada» del último expediente ---

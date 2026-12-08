@@ -9,6 +9,7 @@ import {
   leerFichaBytes, añadirAlHistorialBytes, comprobarFicha, yaEsta, estaDescartada, limpiaTexto as L_limpia,
   anexarRegistro, lineaRegistro, nombreRegistro, esNombreFicha,
   CARPETA_FOTOS_MOVIL, CARPETA_AUDIOS, CARPETA_VIDEOS, nombreAlternativoAudio, fechaES, horaSegES, rutaRelativaLimpia,
+  cambiarVehiculosBytes, buscarVehiculo, claveMatricula,
 } from './logica.js';
 
 const MAX_INTENTOS = 6;
@@ -232,5 +233,73 @@ export function crearOperaciones(graph, { ordenador, usuario }, opciones = {}) {
     await anotar(p.driveId, p.carpetaId, p.expNumero || p.numero, acciones);
   }
 
-  return { buscarFicha, leerFicha, añadirAlHistorial, anotar, subirFoto, subirAudio, subirVideo, buscarAudio, procesarPendiente };
+  /**
+   * Cambio de un vehículo hecho en el móvil (pestaña Vehículos): sube las fotos nuevas y cambia
+   * «Vehículos» de la ficha (no el historial). Lee la ficha justo antes, solo toca los campos que
+   * cambió el detective (si el PC cambió el mismo campo, manda el PC) y confirma releyendo.
+   * p: { tipo: 'vehiculo', accion, base, pos, cambios, fotos: [{ nombre, blob, pie, sha256, ruta? }], plantilla }
+   */
+  async function procesarVehiculo(p, guardarProgreso) {
+    if (!p.fichaId) {
+      const f = await buscarFicha(p.driveId, p.carpetaId, p.numero);
+      if (!f) throw new Error('No se encuentra la ficha JSON en la carpeta del expediente.');
+      p.fichaId = f.id;
+      await guardarProgreso(p);
+    }
+    if (p.fase !== 'registro') {
+      for (const foto of p.fotos || []) {
+        if (foto.ruta) continue;
+        foto.ruta = await subirFoto(p.driveId, p.carpetaId, foto.nombre, foto.blob);
+        foto.blob = null;
+        await guardarProgreso(p);
+      }
+      const op = { accion: p.accion, base: p.base, pos: p.pos, cambios: p.cambios, fotos: (p.fotos || []).map((f) => ({ ruta: f.ruta, pie: f.pie, sha256: f.sha256 })) };
+      let r = null;
+      for (let i = 0; i < MAX_INTENTOS && !r; i++) {
+        const item = await graph.item(p.driveId, p.fichaId);
+        const original = await graph.bytes(item);
+        const res = cambiarVehiculosBytes(original, op, p.plantilla || []);
+        if (res.resultado !== 'aplicado') { r = res; break; }
+        try {
+          await graph.reemplazarSiNoCambio(p.driveId, item.id, item.eTag, res.bytes, 'application/json');
+          // Confirmar releyendo: el vehículo tiene los cambios y las fotos
+          const { obj } = await leerFicha(p.driveId, p.fichaId);
+          const lista = Array.isArray(obj.valores.DETALLE_VEHICULOS) ? obj.valores.DETALLE_VEHICULOS : [];
+          const v = lista[res.indice];
+          const ok = v && Object.entries(p.cambios || {}).every(([c, val]) => res.ignorados.includes(c) || String(v[c] ?? '').trim() === (c === 'MATRICULA' ? res.lista[res.indice].MATRICULA : String(val).trim()))
+            && op.fotos.every((f) => (Array.isArray(v.FOTOS) ? v.FOTOS : []).some((x) => (x?.ruta ?? x) === f.ruta));
+          if (!ok) throw new Error('OneDrive no confirma el cambio del vehículo. Sigue pendiente y se reintentará.');
+          r = res;
+        } catch (e) {
+          if (e.estado === 412 || e.estado === 409) { await espera(500 * (i + 1)); continue; }
+          throw e;
+        }
+      }
+      if (!r) throw new Error('La ficha cambia continuamente en OneDrive. Se reintentará más tarde.');
+      if (r.resultado === 'no-encontrado') {
+        // El vehículo ya no está como lo vio el móvil (el PC lo cambió o lo quitó): no se toca nada
+        p.conflicto = true;
+        p.error = 'Este vehículo ha cambiado o ya no está en la ficha (lo cambió el PC). No se ha tocado nada: revisa el cambio en la pestaña Vehículos.';
+        await guardarProgreso(p);
+        const e = new Error(p.error); e.conflicto = true; throw e;
+      }
+      p.resultado = r.resultado; p.ignorados = r.ignorados; p.nuevo = !!r.nuevo;
+      p.matriculaFinal = r.lista?.[r.indice]?.MATRICULA || p.cambios?.MATRICULA || p.base?.MATRICULA || '';
+      p.fase = 'registro';
+      await guardarProgreso(p);
+    }
+    const quien = [p.matriculaFinal || 'sin matrícula', [p.cambios?.MARCA || p.base?.MARCA, p.cambios?.MODELO || p.base?.MODELO].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+    const cambiosTxt = Object.entries(p.cambios || {}).filter(([c, v]) => !(p.ignorados || []).includes(c) && String(v).trim() !== String(p.base?.[c] ?? '').trim())
+      .map(([c, v]) => `${c}: «${String(p.base?.[c] ?? '').trim()}» → «${String(v).trim()}»`).join('; ');
+    const acciones = [];
+    const conHuella = (x) => x.ruta + (x.sha256 ? ' · SHA-256 ' + x.sha256 : '');
+    for (const f of p.fotos || []) if (f.ruta) acciones.push(['Foto añadida', conHuella(f)]);
+    if (p.resultado === 'descartado') acciones.splice(0, acciones.length, ['Vehículo no añadido (descartado en el PC)', quien]);
+    else if (p.resultado === 'ya-estaba') acciones.push(['Vehículo sin cambios (ya estaba)', quien]);
+    else acciones.push([p.nuevo ? 'Vehículo añadido' : 'Vehículo modificado', quien + (cambiosTxt ? ' · ' + cambiosTxt : '') + ((p.fotos || []).length ? ` · ${(p.fotos || []).length} foto(s)` : '')]);
+    if ((p.ignorados || []).length) acciones.push(['Vehículo: cambios no aplicados (manda el PC)', quien + ' · ' + p.ignorados.join(', ')]);
+    await anotar(p.driveId, p.carpetaId, p.expNumero || p.numero, acciones);
+  }
+
+  return { buscarFicha, leerFicha, añadirAlHistorial, anotar, subirFoto, subirAudio, subirVideo, buscarAudio, procesarPendiente, procesarVehiculo };
 }

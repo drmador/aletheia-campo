@@ -939,3 +939,134 @@ export function fichasCaducadas(fichas, { ahora = Date.now(), dias = 30, conserv
   const limite = ahora - dias * 86400000, guardar = new Set(conservar);
   return fichas.filter((f) => !guardar.has(f.carpetaId) && (f.abierta || f.cuando || 0) < limite).map((f) => f.carpetaId);
 }
+
+// ---------- Vehículos de la ficha editados desde el móvil (desde 1.25) ----------
+// El móvil cambia directamente «Vehículos» (valores.DETALLE_VEHICULOS), sin pasar por el historial.
+// Reglas: solo se tocan los campos que el detective ha cambiado; si el PC cambió ese mismo campo
+// mientras tanto, gana el PC (no se pisa); las fotos solo se añaden (nunca se quitan); el resto
+// de la ficha queda idéntico (se reescribe solo el valor de DETALLE_VEHICULOS).
+export const CAMPOS_VEHICULO_MOVIL = ['MATRICULA', 'MARCA', 'MODELO', 'COLOR', 'OBSERVACIONES'];
+const txtV = (v) => (v == null ? '' : String(v)).trim();
+
+/** Busca en la lista el vehículo que el móvil vio como `base` (por matrícula o, si no tiene, por marca/modelo/color). */
+export function buscarVehiculo(lista, base, pos = null, nuevaMat = '') {
+  const L0 = Array.isArray(lista) ? lista : [];
+  const k = claveMatricula(base?.MATRICULA || '');
+  if (k) {
+    let i = L0.findIndex((v) => claveMatricula(txtV(v?.MATRICULA)) === k);
+    if (i < 0 && nuevaMat) i = L0.findIndex((v) => claveMatricula(txtV(v?.MATRICULA)) === claveMatricula(nuevaMat)); // ya aplicado
+    return i;
+  }
+  const igual = (v) => ['MARCA', 'MODELO', 'COLOR'].every((c) => txtV(v?.[c]) === txtV(base?.[c])) && !claveMatricula(txtV(v?.MATRICULA));
+  const cand = L0.map((v, i) => (igual(v) ? i : -1)).filter((i) => i >= 0);
+  if (pos && cand.includes(pos - 1)) return pos - 1;
+  if (cand.length === 1) return cand[0];
+  // ¿ya se le puso la matrícula nueva en un intento anterior?
+  if (nuevaMat) return L0.findIndex((v) => claveMatricula(txtV(v?.MATRICULA)) === claveMatricula(nuevaMat));
+  return -1;
+}
+
+/**
+ * Aplica un cambio del móvil a la lista de vehículos (sin modificar la original).
+ * op: { accion: 'nuevo' | 'editar', base, pos, cambios: { CAMPO: valor }, fotos: [{ ruta, pie, sha256 }] }
+ * Devuelve { lista, resultado: 'aplicado' | 'ya-estaba' | 'no-encontrado' | 'descartado', indice, ignorados: [campos del PC] }.
+ */
+export function aplicarVehiculo(listaOriginal, op, descartadas, plantilla = []) {
+  const lista = JSON.parse(JSON.stringify(Array.isArray(listaOriginal) ? listaOriginal : []));
+  const cambios = Object.fromEntries(Object.entries(op.cambios || {}).filter(([c]) => CAMPOS_VEHICULO_MOVIL.includes(c)).map(([c, v]) => [c, txtV(v)]));
+  if (cambios.MATRICULA) cambios.MATRICULA = normalizarMatricula(cambios.MATRICULA);
+  const fotos = (op.fotos || []).filter((f) => f?.ruta);
+  const ponFotos = (v) => {
+    let n = 0;
+    if (!Array.isArray(v.FOTOS)) v.FOTOS = v.FOTOS ? [v.FOTOS].flat() : [];
+    for (const f of fotos) {
+      if (v.FOTOS.some((x) => (typeof x === 'string' ? x : x?.ruta) === f.ruta)) continue;
+      v.FOTOS.push({ ruta: f.ruta, pie: txtV(f.pie), ...(esSha256(f.sha256) ? { sha256: f.sha256 } : {}) });
+      n++;
+    }
+    return n;
+  };
+  // ¿Alguna foto ya está en un vehículo? → es este mismo cambio, ya aplicado antes (reintento)
+  const conFoto = fotos.length ? lista.findIndex((v) => (Array.isArray(v?.FOTOS) ? v.FOTOS : []).some((x) => fotos.some((f) => f.ruta === (typeof x === 'string' ? x : x?.ruta)))) : -1;
+
+  let i = -1, esNuevo = false;
+  if (op.accion === 'editar') {
+    i = buscarVehiculo(lista, op.base, op.pos, cambios.MATRICULA);
+    if (i < 0 && conFoto >= 0) i = conFoto;
+    if (i < 0) return { lista: listaOriginal, resultado: 'no-encontrado', indice: -1, ignorados: [] };
+  } else {
+    const k = claveMatricula(cambios.MATRICULA || '');
+    i = k ? lista.findIndex((v) => claveMatricula(txtV(v?.MATRICULA)) === k) : -1;
+    // Reintento de este mismo alta (sus fotos ya están en un vehículo sin otra matrícula)
+    if (i < 0 && conFoto >= 0 && (!k || !claveMatricula(txtV(lista[conFoto]?.MATRICULA)) || claveMatricula(txtV(lista[conFoto].MATRICULA)) === k)) i = conFoto;
+    if (i < 0) {
+      // El PC lo borró de «Vehículos» (y lo apuntó en _DESCARTADAS): no se vuelve a añadir
+      const desc = descartadas?.DETALLE_VEHICULOS;
+      if (k && desc && claveMatricula(JSON.stringify(desc)).includes(k)) return { lista: listaOriginal, resultado: 'descartado', indice: -1, ignorados: [] };
+      const claves = lista.length && lista[0] && typeof lista[0] === 'object' ? Object.keys(lista[0]) : ['FOTOS', ...plantilla.filter((c) => c !== 'FOTOS')];
+      const v = {};
+      for (const c of claves) v[c] = c === 'FOTOS' ? [] : '';
+      for (const c of CAMPOS_VEHICULO_MOVIL) if (!(c in v)) v[c] = '';
+      if (!('FOTOS' in v)) v.FOTOS = [];
+      lista.push(v); i = lista.length - 1; esNuevo = true;
+    }
+  }
+  const v = lista[i];
+  let cambiados = 0;
+  const ignorados = [];
+  for (const [c, nuevo] of Object.entries(cambios)) {
+    const actual = txtV(v[c]);
+    if (actual === nuevo || (c === 'MATRICULA' && actual && claveMatricula(actual) === claveMatricula(nuevo))) continue; // misma matrícula escrita de otra forma: se deja la del PC
+    // En «nuevo» que coincide con uno existente: solo se rellenan los campos vacíos
+    const base = op.accion === 'editar' ? txtV(op.base?.[c]) : '';
+    if (esNuevo || actual === base) { v[c] = nuevo; cambiados++; }
+    else ignorados.push(c); // el PC lo cambió mientras tanto: manda el PC
+  }
+  cambiados += ponFotos(v);
+  if (!cambiados) return { lista: listaOriginal, resultado: 'ya-estaba', indice: i, ignorados };
+  return { lista, resultado: 'aplicado', indice: i, ignorados, nuevo: esNuevo };
+}
+
+/** Reescribe en el texto de la ficha SOLO el valor de valores[clave] (el resto queda byte a byte). */
+function reemplazarEnValoresTexto(t, obj, estilo, clave, valorNuevo) {
+  const conv = (s) => (estilo.crlf ? s.replace(/\r?\n/g, '\r\n') : s);
+  const ser = (v, nivel) => conv(jsonComoPython(v, { sangria: estilo.sangria, ascii: estilo.ascii }, nivel));
+  const raiz = escanear(t, saltaEsp(t, 0));
+  const pValores = raiz.partes?.find((p) => p.clave === 'valores');
+  if (!pValores || !pValores.valor.partes) throw malFormado();
+  const valores = pValores.valor;
+  const p = [...valores.partes].reverse().find((x) => x.clave === clave);
+  let nuevo;
+  if (p) {
+    const nivel = nivelDe(sangriaDeLinea(t, p.iClave), estilo);
+    nuevo = t.slice(0, p.valor.ini) + ser(valorNuevo, nivel) + t.slice(p.valor.fin);
+  } else if (valores.partes.length) {
+    const p0 = valores.partes[0];
+    const ws = t.slice(valores.ini + 1, p0.iClave);
+    const nivel = nivelDe(sangriaDeLinea(t, p0.iClave), estilo);
+    nuevo = t.slice(0, p0.iClave) + cadenaPy(clave, estilo.ascii) + ': ' + ser(valorNuevo, nivel) + ',' + (ws || (estilo.sangria == null ? ' ' : '')) + t.slice(p0.iClave);
+  } else {
+    const nivel = nivelDe(sangriaDeLinea(t, valores.ini), estilo);
+    nuevo = t.slice(0, valores.ini) + ser({ [clave]: valorNuevo }, nivel) + t.slice(valores.fin);
+  }
+  const esperado = JSON.parse(JSON.stringify(obj));
+  esperado.valores[clave] = valorNuevo;
+  let leido;
+  try { leido = JSON.parse(nuevo); } catch { throw new Error('Error interno al preparar la ficha. No se ha guardado nada.'); }
+  if (!deepIgual(leido, esperado)) throw new Error('Error interno al preparar la ficha. No se ha guardado nada.');
+  return nuevo;
+}
+
+/** Aplica un cambio de vehículo a los bytes de la ficha. Devuelve { bytes, ...resultado de aplicarVehiculo }. */
+export function cambiarVehiculosBytes(bytes, op, plantilla = []) {
+  const { obj, estilo, texto: t } = leerFichaBytes(bytes);
+  comprobarFicha(obj);
+  const l0 = obj.valores.DETALLE_VEHICULOS;
+  if (!(l0 == null || l0 === '' || Array.isArray(l0)))
+    throw new Error('Los vehículos de la ficha tienen un formato inesperado. No se tocan.');
+  const r = aplicarVehiculo(Array.isArray(l0) ? l0 : [], op, obj.valores._DESCARTADAS, plantilla);
+  if (r.resultado !== 'aplicado') return { bytes, ...r };
+  let nuevo = reemplazarEnValoresTexto(t, obj, estilo, 'DETALLE_VEHICULOS', r.lista);
+  if (estilo.bom) nuevo = '﻿' + nuevo;
+  return { bytes: new TextEncoder().encode(nuevo), ...r };
+}

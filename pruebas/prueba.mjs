@@ -670,4 +670,41 @@ await prueba('fichas guardadas por Aletheia Gestión 8.x (o una versión descono
   }
 });
 
+await prueba('vehículos editados desde el móvil: solo lo cambiado, manda el PC, fotos solo se añaden, sin duplicar', () => {
+  const lista = [
+    { FOTOS: [{ ruta: 'Imagenes/Aportaciones/a.jpg', pie: '' }], MARCA: 'Citroën', MODELO: 'C4', MATRICULA: '', COLOR: 'Gris', TITULAR: 'Inventado' },
+    { FOTOS: [], MARCA: 'Marca X', MODELO: 'Y', MATRICULA: '0000XXX', COLOR: 'Gris', TITULAR: '' }];
+  const foto = { ruta: 'Imagenes/Aportaciones/MOVIL_1.jpg', pie: 'Aparcado', sha256: 'b'.repeat(64) };
+  // matrícula descubierta para uno sin matrícula + foto
+  let r = L.aplicarVehiculo(lista, { accion: 'editar', pos: 1, base: { MATRICULA: '', MARCA: 'Citroën', MODELO: 'C4', COLOR: 'Gris' }, cambios: { MATRICULA: '8798dsd' }, fotos: [foto] });
+  assert.equal(r.resultado, 'aplicado');
+  assert.equal(r.lista[0].MATRICULA, '8798 DSD');
+  assert.deepEqual(r.lista[0].FOTOS, [lista[0].FOTOS[0], foto]);
+  assert.equal(r.lista[0].TITULAR, 'Inventado');
+  assert.equal(lista[0].MATRICULA, '', 'la lista original no cambia');
+  // reintento: ya está
+  assert.equal(L.aplicarVehiculo(r.lista, { accion: 'editar', pos: 1, base: { MATRICULA: '', MARCA: 'Citroën', MODELO: 'C4', COLOR: 'Gris' }, cambios: { MATRICULA: '8798dsd' }, fotos: [foto] }).resultado, 'ya-estaba');
+  // el PC cambió el color mientras tanto → manda el PC; la marca sí se cambia
+  const pc = JSON.parse(JSON.stringify(lista)); pc[1].COLOR = 'Rojo';
+  r = L.aplicarVehiculo(pc, { accion: 'editar', base: { MATRICULA: '0000XXX', MARCA: 'Marca X', COLOR: 'Gris' }, cambios: { COLOR: 'Azul', MARCA: 'Marca Z' } });
+  assert.deepEqual([r.lista[1].COLOR, r.lista[1].MARCA, r.ignorados], ['Rojo', 'Marca Z', ['COLOR']]);
+  // misma matrícula escrita de otra forma: se deja la del PC
+  assert.equal(L.aplicarVehiculo(lista, { accion: 'editar', base: { MATRICULA: '0000XXX' }, cambios: { MATRICULA: '0000 XXX' } }).resultado, 'ya-estaba');
+  // ya no está (el PC lo quitó o le cambió la matrícula)
+  assert.equal(L.aplicarVehiculo(lista, { accion: 'editar', base: { MATRICULA: '9999ZZZ' }, cambios: { COLOR: 'x' } }).resultado, 'no-encontrado');
+  // nuevo: con las claves del PC; si la matrícula ya existe, se une (solo rellena vacíos)
+  r = L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '1234bcd', MARCA: 'Seat' } });
+  assert.deepEqual(r.lista[2], { FOTOS: [], MARCA: 'Seat', MODELO: '', MATRICULA: '1234 BCD', COLOR: '', TITULAR: '', OBSERVACIONES: '' });
+  r = L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '0000 XXX', MARCA: 'Otra', TITULAR: 'no se toca' } });
+  assert.equal(r.resultado, 'ya-estaba');
+  // descartado en el PC: no se vuelve a añadir
+  assert.equal(L.aplicarVehiculo(lista, { accion: 'nuevo', cambios: { MATRICULA: '5555 FFF' } }, { DETALLE_VEHICULOS: [{ MATRICULA: '5555FFF' }] }).resultado, 'descartado');
+  // en bytes: solo cambia DETALLE_VEHICULOS y el resto queda igual
+  const ficha = { programa: 'Generador de Fichas', version: '8.1', valores: { EXP_NUMERO: '99999', DETALLE_VEHICULOS: lista, HISTORIAL: [{ FECHA: '01/12/2026', HORA: '10:00', TEXTO: 'x' }] } };
+  const bytes = new TextEncoder().encode(JSON.stringify(ficha, null, 4));
+  const rb = L.cambiarVehiculosBytes(bytes, { accion: 'editar', base: { MATRICULA: '0000XXX', COLOR: 'Gris' }, cambios: { COLOR: 'Negro' } });
+  const t0 = new TextDecoder().decode(bytes), t1 = new TextDecoder().decode(rb.bytes);
+  assert.equal(t1, t0.replace('"COLOR": "Gris",\n                "TITULAR": ""', '"COLOR": "Negro",\n                "TITULAR": ""'));
+});
+
 console.log(`\n${ok} pruebas superadas.`);
