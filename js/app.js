@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.25.1';
+const VERSION_APP = '1.26.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -712,8 +712,8 @@ async function vistaHistorial(carpeta, valores) {
   const abierto = olvidado ? null : L.servicioAbierto(todas);
   const out = [];
   // Resumen de hoy (lo de la ficha + lo pendiente de subir)
-  const rd = L.resumenDia([...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)], L.fechaES());
-  if (rd) {
+  const rd = L.resumenDia(todas, L.fechaES());
+  const textoResumen = (rd) => {
     const partes = [];
     if (rd.tramos.length) partes.push('servicio ' + rd.tramos.map(([a, b]) => `${a}–${b}`).join(', ') + ` (${L.duracionHM(rd.minutos)})`);
     if (rd.abiertoDesde) partes.push(`en curso desde las ${rd.abiertoDesde}`);
@@ -722,8 +722,9 @@ async function vistaHistorial(carpeta, valores) {
       partes.push(`🚗 ${rd.conTrayecto ? 'facturables ' : ''}${L.formatoKM(rd.kmFacturables)}\u00a0km` + (det ? ` (${det})` : ''));
     }
     partes.push(`${rd.entradas} ${rd.entradas === 1 ? 'entrada' : 'entradas'}`, `${rd.fotos} ${rd.fotos === 1 ? 'foto' : 'fotos'}`);
-    out.push(h('div', { class: 'resumen-dia' }, h('strong', {}, 'Hoy: '), partes.join(' · ')));
-  }
+    return partes.join(' · ');
+  };
+  if (rd) out.push(h('div', { class: 'resumen-dia' }, h('strong', {}, 'Hoy: '), textoResumen(rd)));
   const enRuta = L.trayectoAbierto([...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)]);
   if (enRuta && !abierto) out.push(h('div', { class: 'servicio-abierto en-ruta' },
     h('div', {}, h('strong', {}, `🏢 Saliste del despacho a las ${enRuta.HORA}`), enRuta.FECHA !== L.fechaES() ? ` del ${enRuta.FECHA}` : '', enRuta.KM ? ` · 🚗\u00a0${L.formatoKM(enRuta.KM)}\u00a0km` : ''),
@@ -746,18 +747,46 @@ async function vistaHistorial(carpeta, valores) {
   h('div', { class: 'botones servicio' },
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'fin' }) }, '■ Fin de servicio'),
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'llegada' }) }, '🏢 Llegada al despacho')));
-  // Buscador dentro del historial (texto, lugar, matrícula, km, fecha…)
+  // Ver un día concreto (◀ ▶ o el desplegable) y buscador (texto, lugar, matrícula, km…). Se pueden combinar.
   const tarjetas = [];
   if (pend.length + hist.length > 1) {
     const cuenta = h('span', { class: 'sub' });
-    const caja = h('input', { type: 'search', placeholder: '🔎 Buscar en el historial (texto, lugar, matrícula, fecha…)', autocomplete: 'off', class: 'buscar-historial' });
-    const filtrar = () => {
-      let n = 0;
-      for (const [el, e] of tarjetas) { const si = L.coincideBusqueda(e, caja.value); el.hidden = !si; if (si) n++; }
-      cuenta.textContent = caja.value.trim() ? `${n} de ${tarjetas.length} entradas` : '';
+    const caja = h('input', { type: 'search', placeholder: '🔎 Buscar en el historial (texto, lugar, matrícula…)', autocomplete: 'off', class: 'buscar-historial' });
+    // Días con entradas, del más reciente al más antiguo
+    const valorFecha = (f) => { const [d, m, a] = String(f).split('/').map(Number); return a * 10000 + m * 100 + d; };
+    const porDia = new Map();
+    for (const e of todas) if (L.esFechaES(L.limpiaTexto(e?.FECHA))) porDia.set(L.limpiaTexto(e.FECHA), (porDia.get(L.limpiaTexto(e.FECHA)) || 0) + 1);
+    const dias = [...porDia.keys()].sort((a, b) => valorFecha(b) - valorFecha(a));
+    const nombreDia = (f) => { const [d, m, a] = f.split('/').map(Number); return new Date(a, m - 1, d).toLocaleDateString('es-ES', { weekday: 'short' }); };
+    const hoyF = L.fechaES(), ayerF = L.fechaES(new Date(Date.now() - 86400000));
+    const selDia = h('select', { class: 'sel-dia', 'aria-label': 'Día' }, h('option', { value: '' }, `Todos los días (${todas.length})`),
+      ...dias.map((f) => h('option', { value: f }, `${f === hoyF ? 'Hoy' : f === ayerF ? 'Ayer' : nombreDia(f)} · ${f} (${porDia.get(f)})`)));
+    const resumenSel = h('div', { class: 'resumen-dia', hidden: true });
+    const mover = (paso) => { // ◀ = día anterior (más antiguo), ▶ = siguiente (más reciente)
+      const i = dias.indexOf(selDia.value);
+      const j = i < 0 ? (paso < 0 ? 0 : -1) : i - paso;
+      selDia.value = j >= 0 && j < dias.length ? dias[j] : '';
+      filtrar();
     };
+    const filtrar = () => {
+      const dia = selDia.value;
+      let n = 0;
+      for (const [el, e] of tarjetas) {
+        const si = (!dia || L.limpiaTexto(e?.FECHA) === dia) && L.coincideBusqueda(e, caja.value);
+        el.hidden = !si; if (si) n++;
+      }
+      cuenta.textContent = dia || caja.value.trim() ? `${n} de ${tarjetas.length} entradas` : '';
+      const r = dia ? L.resumenDia(todas, dia) : null;
+      resumenSel.hidden = !r || dia === hoyF;
+      if (r && dia !== hoyF) resumenSel.replaceChildren(h('strong', {}, `${dia}: `), textoResumen(r));
+      btAnt.disabled = dia === dias[dias.length - 1]; btSig.disabled = !dia;
+    };
+    const btAnt = h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Día anterior', onclick: () => mover(-1) }, '◀');
+    const btSig = h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Día siguiente', onclick: () => mover(1) }, '▶');
+    selDia.addEventListener('change', filtrar);
     caja.addEventListener('input', filtrar);
-    out.push(h('div', { class: 'fila-buscar' }, caja, cuenta));
+    out.push(h('div', { class: 'nav-dia historial-dia' }, btAnt, selDia, btSig), resumenSel, h('div', { class: 'fila-buscar' }, caja, cuenta));
+    setTimeout(filtrar, 0);
   }
   for (const p of pend) {
     const t = tarjeta(p.audio ? { ...p.entrada, AUDIO: p.audio.nombre, AUDIO_ESTADO: 'pendiente', AUDIO_DURACION: p.audio.duracion, _audioSinSubir: !p.audio.ruta } : p.entrada, { pendiente: true, error: p.error });

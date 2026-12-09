@@ -232,3 +232,9 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - Si el PC quitó el vehículo antes de que subiera tu cambio, sale «⚠ No se pudo aplicar» con dos opciones: **Añadir como vehículo nuevo** o **Descartar el cambio**.
 - Lo que las versiones 1.21–1.24 anotaron en el historial aparece en **«Anotados en el historial»**, con el botón **«⤵ Pasar a Vehículos»**. Esas entradas del historial no se borran desde el móvil: bórralas en el PC si quieres.
 - Cada cambio queda en el **Registro de actividad** («Vehículo añadido» / «Vehículo modificado», con lo que cambió y las huellas de las fotos).
+
+## Ver un día del historial (1.26)
+
+- Encima del buscador del historial hay un selector de día: **◀** va al día anterior con entradas, **▶** al siguiente, y el desplegable muestra todos los días con su número de entradas («Hoy», «Ayer», «vie · 20/11/2026 (3)»…).
+- Al elegir un día solo se ven sus entradas, con el resumen de ese día (servicio, km, entradas y fotos). «Todos los días» vuelve a mostrarlo todo.
+- Se puede combinar con el buscador: por ejemplo, un día concreto y una matrícula.

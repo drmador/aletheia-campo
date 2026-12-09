@@ -753,6 +753,24 @@ with sync_playwright() as pw:
     pag.locator('.buscar-historial').fill('')
     assert pag.locator('article.entrada:visible').count() == total_ent
 
+    # --- Ver un día concreto del historial (◀ ▶ y desplegable), combinable con el buscador ---
+    opciones = pag.locator('.sel-dia option').all_inner_texts()
+    assert opciones[0].startswith('Todos los días') and len(opciones) >= 3, opciones
+    pag.get_by_label('Día anterior').click()  # el día más reciente
+    dia1 = pag.locator('.sel-dia').input_value()
+    assert pag.locator('article.entrada:visible').count() >= 1
+    assert all(dia1 in t for t in pag.locator('article.entrada:visible').all_inner_texts()), dia1
+    pag.get_by_label('Día anterior').click()  # el anterior con entradas
+    dia2 = pag.locator('.sel-dia').input_value()
+    assert dia2 and dia2 != dia1
+    assert all(dia2 in t for t in pag.locator('article.entrada:visible').all_inner_texts())
+    pag.locator('.resumen-dia', has_text=dia2 + ':').wait_for()
+    foto('34b-historial-un-dia.png')
+    pag.get_by_label('Día siguiente').click(); assert pag.locator('.sel-dia').input_value() == dia1
+    pag.get_by_label('Día siguiente').click(); assert pag.locator('.sel-dia').input_value() == ''
+    assert pag.locator('article.entrada:visible').count() == total_ent
+    print('Historial por días:', dia1, dia2)
+
     # --- Servicio sin cerrar (0441: inicio de hace 2 días sin fin) ---
     hace2 = datetime.now() - timedelta(days=2)
     r41 = f'{E}/0441 - EDP0151 - Bruno Inventado/Información 0441.json'

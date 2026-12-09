@@ -303,3 +303,7 @@ video.video { width: 100%; max-height: 260px; border-radius: 10px; background: #
 /* 1.25: vehículos editados desde el móvil */
 .cambio-pendiente { margin: 8px 0; padding: 8px 10px; border-radius: 10px; border: 1px dashed #2f7d4f; font-size: .92rem; }
 .cambio-pendiente.conflicto { border: 1px solid #c77700; background: rgba(255, 170, 0, .12); }
+
+/* 1.26: ver un día del historial */
+.historial-dia { margin-top: 12px; }
+.historial-dia .sel-dia { flex: 1; min-width: 0; }
