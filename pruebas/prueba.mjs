@@ -512,7 +512,7 @@ await prueba('resumen del día: tramos de servicio, km (mayor − menor), entrad
   ];
   const r = L.resumenDia(es, d);
   assert.deepEqual(r, { entradas: 4, fotos: 2, tramos: [['07:00', '10:00']], abiertoDesde: '17:30', minutos: 180, kmDesde: 84120, kmHasta: 84310,
-    kmFacturables: 190, kmServicio: 190, kmTrayecto: null, conTrayecto: false });
+    kmFacturables: 190, kmServicio: 190, kmTrayecto: null, conTrayecto: false, kmPausas: 0 });
   assert.equal(L.duracionHM(r.minutos), '3 h 00 min');
   assert.equal(L.resumenDia(es, '01/01/2026'), null);
 });
@@ -740,6 +740,33 @@ await prueba('viaje de varios días: km facturables de la salida a la llegada, c
   const normal = [e('18/12/2026', '07:40', 'Salida del despacho.', '11080', 'salida'), e('18/12/2026', '09:00', 'Se inicia servicio.', '11100'), e('18/12/2026', '13:00', 'Finaliza servicio.', '11130'), e('18/12/2026', '14:00', 'Llegada al despacho.', '11160', 'llegada')];
   const dn = L.resumenDia([...viaje, ...normal], '18/12/2026');
   assert.equal(dn.viaje, undefined); assert.equal(dn.kmFacturables, 80); assert.equal(dn.kmTrayecto, 50);
+});
+
+await prueba('pausa de km: lo recorrido en pausa no se factura', () => {
+  const e = (FECHA, HORA, TEXTO, KM, TRAYECTO) => ({ FECHA, HORA, LUGAR: '', TEXTO, FOTOS: [], ...(KM ? { KM } : {}), ...(TRAYECTO ? { TRAYECTO } : {}) });
+  // en el día: salida 1000, pausa 1100, reanuda 1160, llegada 1300 → 300 − 60 = 240
+  const dia = [e('11/12/2026', '07:00', 'Salida del despacho.', '1000', 'salida'), e('11/12/2026', '10:00', 'Pausa de km (no facturable).', '1100', 'pausa'),
+    e('11/12/2026', '11:00', 'Se reanudan los km.', '1160', 'reanuda'), e('11/12/2026', '15:00', 'Llegada al despacho.', '1300', 'llegada')];
+  let r = L.resumenDia(dia, '11/12/2026');
+  assert.deepEqual([r.kmFacturables, r.kmPausas, r.entradas], [240, 60, 0]);
+  assert.equal(L.normalizarEntrada(dia[1]).TRAYECTO, 'pausa');
+  assert.equal(L.normalizarEntrada(dia[2]).TRAYECTO, 'reanuda');
+  assert.equal(L.normalizarEntrada(dia[1]).ordenador, 'Móvil');
+  // pausa sin reanudar hasta la llegada: se descuenta hasta la llegada
+  r = L.resumenDia([dia[0], dia[1], dia[3]], '11/12/2026');
+  assert.deepEqual([r.kmFacturables, r.kmPausas], [100, 200]);
+  // viaje de varios días con una pausa de un día para otro
+  const viaje = [e('14/12/2026', '16:00', 'Salida del despacho.', '10000', 'salida'), e('15/12/2026', '20:00', 'Pausa de km (no facturable).', '10500', 'pausa'),
+    e('16/12/2026', '08:00', 'Se reanudan los km.', '10540', 'reanuda'), e('17/12/2026', '09:00', 'Llegada al despacho.', '11080', 'llegada')];
+  assert.deepEqual(L.viajes(viaje).map((v) => [v.km, v.kmPausas]), [[1040, 40]]);
+  assert.equal(L.resumenDia(viaje, '17/12/2026').kmFacturables, 1040);
+  // sin salida ni llegada: mayor − menor, menos las pausas
+  const servicio = [e('12/12/2026', '08:00', 'Se inicia servicio.', '2000'), e('12/12/2026', '12:00', 'Pausa de km (no facturable).', '2050', 'pausa'),
+    e('12/12/2026', '13:00', 'Se reanudan los km.', '2080', 'reanuda'), e('12/12/2026', '18:00', 'Finaliza servicio.', '2120')];
+  assert.equal(L.resumenDia(servicio, '12/12/2026').kmFacturables, 90);
+  // ¿hay una pausa sin reanudar?
+  assert.equal(L.pausaAbierta(dia.slice(0, 2), new Date(2026, 11, 11, 12))?.HORA, '10:00');
+  assert.equal(L.pausaAbierta(dia, new Date(2026, 11, 11, 16)), null);
 });
 
 console.log(`\n${ok} pruebas superadas.`);

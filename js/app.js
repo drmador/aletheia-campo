@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.27.0';
+const VERSION_APP = '1.28.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -705,6 +705,7 @@ async function vistaHistorial(carpeta, valores) {
     e.KM ? h('span', { class: 'etiqueta-km' }, `🚗 ${L.formatoKM(e.KM)}\u00a0km`) : null,
     L.limpiaTexto(e.COLABORADOR) ? h('span', { class: 'etiqueta-colab' }, '👤 ' + L.limpiaTexto(e.COLABORADOR)) : null,
     L.tipoTrayecto(e) && L.limpiaTexto(e.TRAYECTO) ? h('span', { class: 'etiqueta-colab' }, '🏢 Trayecto (solo para facturar)') : null,
+    L.tipoPausa(e) ? h('span', { class: 'etiqueta-colab' }, L.tipoPausa(e) === 'pausa' ? '⏸ Km en pausa (no se facturan)' : '▶ Km reanudados') : null,
     error ? h('p', { class: 'sub' }, error) : null);
   // ¿Hay un servicio iniciado sin finalizar? (con lo de la ficha y lo pendiente de subir)
   const todas = [...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)];
@@ -720,30 +721,39 @@ async function vistaHistorial(carpeta, valores) {
     if (rd.viaje) {
       // Viaje de varios días: los km facturables son los del viaje entero y se cuentan el día de la llegada
       const v = rd.viaje;
-      partes.push(`🧳 viaje desde el ${v.desde}` + (v.enCurso ? ' (sigue en curso)' : ` hasta el ${v.hasta}`)
+      partes.push((v.enCurso && v.desde === L.fechaES() ? '🏢 de ruta desde el despacho (los km facturables se cuentan al llegar)' : `🧳 viaje desde el ${v.desde}` + (v.enCurso ? ' (sigue en curso)' : ` hasta el ${v.hasta}`))
         + (rd.kmFacturables != null ? `: 🚗 ${L.formatoKM(rd.kmFacturables)}\u00a0km facturables en total` : v.enCurso ? '' : ': faltan km en la salida o la llegada'));
+      if (rd.kmPausas) partes.push(`⏸ en pausa ${L.formatoKM(rd.kmPausas)}\u00a0km (descontados)`);
       if (rd.kmServicio != null) partes.push(`servicio ${L.formatoKM(rd.kmServicio)}\u00a0km`);
       if (rd.kmDia != null) partes.push(`recorrido del día ${L.formatoKM(rd.kmDia)}\u00a0km`);
     } else if (rd.kmFacturables != null) {
       const det = [rd.kmServicio != null ? `servicio ${L.formatoKM(rd.kmServicio)}` : '', rd.kmTrayecto != null ? `trayecto ${L.formatoKM(rd.kmTrayecto)}` : ''].filter(Boolean).join(' · ');
-      partes.push(`🚗 ${rd.conTrayecto ? 'facturables ' : ''}${L.formatoKM(rd.kmFacturables)}\u00a0km` + (det ? ` (${det})` : ''));
+      partes.push(`🚗 ${rd.conTrayecto || rd.kmPausas ? 'facturables ' : ''}${L.formatoKM(rd.kmFacturables)}\u00a0km` + (det ? ` (${det})` : ''));
+      if (rd.kmPausas) partes.push(`⏸ en pausa ${L.formatoKM(rd.kmPausas)}\u00a0km (descontados)`);
     }
     partes.push(`${rd.entradas} ${rd.entradas === 1 ? 'entrada' : 'entradas'}`, `${rd.fotos} ${rd.fotos === 1 ? 'foto' : 'fotos'}`);
     return partes.join(' · ');
   };
   if (rd) out.push(h('div', { class: 'resumen-dia' }, h('strong', {}, 'Hoy: '), textoResumen(rd)));
   const enRuta = L.trayectoAbierto([...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)]);
+  // Km en pausa (tiempo muerto): mientras dure, se ofrece reanudar; si no, pausar (cuando se está de ruta o de servicio)
+  const enPausa = L.pausaAbierta(todas);
+  const botonPausa = () => h('button', { class: 'boton sec', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'pausa' }) }, '⏸ Pausar km');
+  if (enPausa) out.push(h('div', { class: 'servicio-abierto en-pausa' },
+    h('div', {}, h('strong', {}, `⏸ Km en pausa desde las ${enPausa.HORA}`), enPausa.FECHA !== L.fechaES() ? ` del ${enPausa.FECHA}` : '', enPausa.KM ? ` · 🚗\u00a0${L.formatoKM(enPausa.KM)}\u00a0km` : '',
+      h('div', { class: 'sub' }, 'Lo que recorras hasta reanudar no se factura.')),
+    h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'reanudar' }) }, '▶ Reanudar km')));
   if (enRuta && !abierto) out.push(h('div', { class: 'servicio-abierto en-ruta' },
     h('div', {}, h('strong', {}, enRuta.FECHA !== L.fechaES() ? `🧳 De viaje: saliste del despacho el ${enRuta.FECHA} a las ${enRuta.HORA}` : `🏢 Saliste del despacho a las ${enRuta.HORA}`), enRuta.KM ? ` · 🚗\u00a0${L.formatoKM(enRuta.KM)}\u00a0km` : '',
       enRuta.FECHA !== L.fechaES() ? h('div', { class: 'sub' }, 'Los km del viaje (llegada − salida) se contarán cuando pulses «Llegada al despacho».') : null),
-    h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'llegada' }) }, '🏢 Llegada al despacho')));
+    h('div', { class: 'botones' }, h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'llegada' }) }, '🏢 Llegada al despacho'), enPausa ? null : botonPausa())));
   if (olvidado) out.push(h('div', { class: 'servicio-abierto olvidado' },
     h('div', {}, h('strong', {}, `⚠ El servicio iniciado el ${olvidado.entrada.FECHA} a las ${olvidado.entrada.HORA} sigue abierto`),
       ` (${olvidado.horas >= 48 ? Math.floor(olvidado.horas / 24) + ' días' : olvidado.horas + ' h'}). ¿Se te olvidó poner el fin?`),
     h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'fin', olvidado: true }) }, '■ Poner el fin de servicio')));
   if (abierto) out.push(h('div', { class: 'servicio-abierto' },
     h('div', {}, h('strong', {}, `▶ Servicio iniciado a las ${abierto.HORA}`), abierto.FECHA !== L.fechaES() ? ` del ${abierto.FECHA}` : '', abierto.KM ? ` · 🚗\u00a0${L.formatoKM(abierto.KM)}\u00a0km` : ''),
-    h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'fin' }) }, '■ Finalizar servicio')));
+    h('div', { class: 'botones' }, h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'fin' }) }, '■ Finalizar servicio'), enPausa ? null : botonPausa())));
   out.push(h('div', { class: 'botones' },
     h('button', { class: 'boton', onclick: () => ir('nuevaEntrada', { carpeta }) }, '＋ Nueva entrada'),
     h('button', { class: 'boton grabar', onclick: () => ir('notaVoz', { carpeta }) }, '🎙 Nota de voz')),
@@ -979,6 +989,8 @@ const RAPIDAS = {
   inicio: { titulo: '▶ Inicio de servicio', texto: 'Se inicia servicio.' },
   fin: { titulo: '■ Fin de servicio', texto: 'Finaliza servicio.' },
   llegada: { titulo: '🏢 Llegada al despacho', texto: 'Llegada al despacho.', trayecto: 'llegada' },
+  pausa: { titulo: '⏸ Pausar km', texto: 'Pausa de km (no facturable).', trayecto: 'pausa', pideKm: true },
+  reanudar: { titulo: '▶ Reanudar km', texto: 'Se reanudan los km.', trayecto: 'reanuda', pideKm: true },
 };
 
 vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', pos = null, marca = '', modelo = '', color = '' }) => {
@@ -1126,6 +1138,7 @@ vistas.nuevaEntrada = async ({ carpeta, tipo, olvidado = false, matricula = '', 
     const veh = esVehiculo ? L.datosVehiculo(leerVehiculo()) : null;
     if (esVehiculo && !veh?.MATRICULA && !veh?.MARCA && !veh?.MODELO && !fotos.length) return estado(main, 'Pon al menos la matrícula, la marca o el modelo, o añade una foto.', 'error');
     if (!esVehiculo && !texto.value.trim() && !fotos.length && !videos.length && !k.km) return estado(main, 'Escribe una descripción o añade una foto.', 'error');
+    if (rapida?.pideKm && !k.km) return estado(main, 'Pon los km del coche: sin ellos no se puede descontar la pausa.', 'error');
     guardar.disabled = true;
     // Huella digital de cada foto y vídeo, aquí, en el móvil, antes de subir nada
     const total = [...fotos, ...videos].reduce((s, f) => s + f.blob.size, 0) || 1;

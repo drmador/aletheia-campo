@@ -109,7 +109,7 @@ export function normalizarEntrada(e) {
   const km = limpiarKM(e.KM);
   if (km.km) out.KM = km.km;
   // Trayecto despacho ↔ servicio (solo para facturar: el PC no lo imprime)
-  const tr = tipoTrayecto(e);
+  const tr = tipoTrayecto(e) || tipoPausa(e);
   if (tr && limpiaTexto(e.TRAYECTO)) out.TRAYECTO = tr;
   // Vehículo identificado en campo: el PC lo puede pasar a «Vehículos» de la ficha
   const veh = datosVehiculo(e.VEHICULO);
@@ -274,6 +274,41 @@ export function tipoTrayecto(e) {
   if (/^(llegada|regreso|vuelta) al despacho/i.test(x)) return 'llegada';
   return null;
 }
+// ---------- Pausa de km (tiempo muerto: esos km no se facturan) ----------
+// «⏸ Pausar km» (TRAYECTO "pausa") y «▶ Reanudar km» (TRAYECTO "reanuda"), cada una con los km del coche.
+// Lo recorrido entre la pausa y la reanudación se resta de los km facturables.
+export function tipoPausa(e) {
+  const t = limpiaTexto(e?.TRAYECTO).toLowerCase();
+  if (t === 'pausa') return 'pausa';
+  if (t === 'reanuda') return 'reanuda';
+  const x = limpiaTexto(e?.TEXTO).replace(/\s+/g, ' ');
+  if (/^pausa de km/i.test(x)) return 'pausa';
+  if (/^se reanudan los km/i.test(x)) return 'reanuda';
+  return null;
+}
+/** Si la última pausa/reanudación es una PAUSA (de los últimos 30 días), la devuelve. */
+export function pausaAbierta(entradas, ahora = new Date()) {
+  let ultima = null;
+  for (const e of entradas || []) if (e && tipoPausa(e) && (!ultima || ordenEntrada(e) >= ordenEntrada(ultima))) ultima = e;
+  if (!ultima || tipoPausa(ultima) !== 'pausa') return null;
+  const [d, m, a] = limpiaTexto(ultima.FECHA).split('/').map(Number);
+  if (!a) return null;
+  const dias = Math.round((new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate()) - new Date(a, m - 1, d)) / 86400000);
+  return dias >= 0 && dias <= 30 ? ultima : null;
+}
+/** Km en pausa dentro de una lista ya ordenada (pausa → reanuda; una pausa sin reanudar termina en `kmFinal`). */
+function kmEnPausa(ordenadas, kmFinal = null) {
+  const kmDe = (e) => Number(limpiarKM(e?.KM).km) || null;
+  let desde = null, total = 0;
+  for (const e of ordenadas) {
+    const t = tipoPausa(e);
+    if (t === 'pausa' && desde == null && kmDe(e)) desde = kmDe(e);
+    else if (t === 'reanuda' && desde != null && kmDe(e)) { total += Math.max(0, kmDe(e) - desde); desde = null; }
+  }
+  if (desde != null && kmFinal) total += Math.max(0, kmFinal - desde);
+  return total;
+}
+
 /** Si la última entrada de trayecto es una SALIDA (de los últimos 30 días: viajes de varios días), la devuelve: falta la llegada. */
 export function trayectoAbierto(entradas, ahora = new Date()) {
   let ultima = null;
@@ -290,18 +325,21 @@ export function trayectoAbierto(entradas, ahora = new Date()) {
  * Devuelve [{ salida, llegada (o null si sigue de viaje), desde, hasta, km (llegada − salida, o null), variosDias }].
  */
 export function viajes(entradas) {
-  const ord = (entradas || []).map((e, i) => [e, i]).filter(([e]) => e && tipoTrayecto(e) && esFechaES(limpiaTexto(e.FECHA)))
+  const ord = (entradas || []).map((e, i) => [e, i]).filter(([e]) => e && (tipoTrayecto(e) || tipoPausa(e)) && esFechaES(limpiaTexto(e.FECHA)))
     .sort(([a, ia], [b, ib]) => ordenEntrada(a).localeCompare(ordenEntrada(b)) || ia - ib).map(([e]) => e);
   const kmDe = (e) => Number(limpiarKM(e?.KM).km) || null;
   const out = [];
-  let abierto = null;
+  let abierto = null, enViaje = [];
   const cerrar = (llegada) => {
     const ks = kmDe(abierto), kl = kmDe(llegada);
     const hasta = llegada ? limpiaTexto(llegada.FECHA) : null;
-    out.push({ salida: abierto, llegada, desde: limpiaTexto(abierto.FECHA), hasta, km: ks && kl && kl >= ks ? kl - ks : null, variosDias: !llegada || hasta !== limpiaTexto(abierto.FECHA) });
-    abierto = null;
+    const kmPausas = kmEnPausa(enViaje, kl);
+    out.push({ salida: abierto, llegada, desde: limpiaTexto(abierto.FECHA), hasta, kmPausas,
+      km: ks && kl && kl >= ks ? Math.max(0, kl - ks - kmPausas) : null, variosDias: !llegada || hasta !== limpiaTexto(abierto.FECHA) });
+    abierto = null; enViaje = [];
   };
   for (const e of ord) {
+    if (tipoPausa(e)) { if (abierto) enViaje.push(e); continue; }
     if (tipoTrayecto(e) === 'salida') { if (!abierto) abierto = e; } // una segunda salida sin llegada: cuenta desde la primera
     else if (abierto) cerrar(e);
   }
@@ -521,20 +559,30 @@ export function resumenDia(entradas, fecha) {
   if (viaje) {
     const esLlegada = viaje.hasta === fecha;
     return {
-      entradas: delDia.filter((e) => !tipoTrayecto(e)).length,
+      entradas: delDia.filter((e) => !tipoTrayecto(e) && !tipoPausa(e)).length,
       fotos: delDia.reduce((s, e) => s + (Array.isArray(e.FOTOS) ? e.FOTOS.length : 0), 0),
       tramos, abiertoDesde: abierto, minutos,
       kmDesde: kms.length >= 2 ? Math.min(...kms) : null, kmHasta: kms.length >= 2 ? Math.max(...kms) : null,
       kmDia: kms.length >= 2 ? Math.max(...kms) - Math.min(...kms) : null,
       kmFacturables: esLlegada ? viaje.km : null, kmServicio, kmTrayecto: null, conTrayecto: esLlegada && viaje.km != null,
-      viaje: { desde: viaje.desde, hasta: viaje.hasta, km: viaje.km, enCurso: !viaje.llegada },
+      kmPausas: esLlegada ? viaje.kmPausas : null,
+      viaje: { desde: viaje.desde, hasta: viaje.hasta, km: viaje.km, kmPausas: viaje.kmPausas, enCurso: !viaje.llegada },
     };
   }
-  // Facturables: de la salida del despacho a la llegada; si falta alguna, la mayor lectura menos la menor
+  // Facturables: de la salida del despacho a la llegada (menos las pausas); si no hay, la mayor lectura menos la menor (menos las pausas)
   const sal = primero((e) => tipoTrayecto(e) === 'salida'), lle = ultimo((e) => tipoTrayecto(e) === 'llegada');
-  const kmFacturables = sal && lle && km(lle) >= km(sal) ? km(lle) - km(sal) : kms.length >= 2 ? Math.max(...kms) - Math.min(...kms) : null;
+  const delDiaViajes = viajes(entradas).filter((v) => !v.variosDias && v.desde === fecha && v.km != null);
+  let kmFacturables, kmPausas;
+  if (delDiaViajes.length) {
+    kmFacturables = delDiaViajes.reduce((t, v) => t + v.km, 0);
+    kmPausas = delDiaViajes.reduce((t, v) => t + v.kmPausas, 0);
+  } else if (kms.length >= 2) {
+    kmPausas = kmEnPausa(delDia, Math.max(...kms));
+    kmFacturables = Math.max(0, Math.max(...kms) - Math.min(...kms) - kmPausas);
+  } else { kmFacturables = null; kmPausas = 0; }
   return {
-    entradas: delDia.filter((e) => !tipoTrayecto(e)).length,
+    kmPausas,
+    entradas: delDia.filter((e) => !tipoTrayecto(e) && !tipoPausa(e)).length,
     fotos: delDia.reduce((s, e) => s + (Array.isArray(e.FOTOS) ? e.FOTOS.length : 0), 0),
     tramos, abiertoDesde: abierto, minutos,
     kmDesde: kms.length >= 2 ? Math.min(...kms) : null, kmHasta: kms.length >= 2 ? Math.max(...kms) : null,

@@ -771,6 +771,41 @@ with sync_playwright() as pw:
     assert pag.locator('article.entrada:visible').count() == total_ent
     print('Historial por días:', dia1, dia2)
 
+    # --- Pausa de km: «⏸ Pausar km» y «▶ Reanudar km» con los km; lo de en medio no se factura ---
+    pag.get_by_text('🏢 Salida del despacho').click()
+    pag.locator('input.km').fill('4990')
+    pag.get_by_text('Guardar entrada').click()
+    pag.get_by_text('▶ Inicio de servicio').first.click()
+    pag.locator('input.km').fill('5000')
+    pag.get_by_text('Guardar entrada').click()
+    pag.get_by_role('button', name='⏸ Pausar km').wait_for(timeout=15000)
+    pag.get_by_role('button', name='⏸ Pausar km').click()
+    pag.locator('header h1', has_text='Pausar km').wait_for()
+    pag.get_by_text('Guardar entrada').click()
+    pag.get_by_text('Pon los km del coche', exact=False).wait_for()  # sin km no se puede descontar
+    pag.locator('input.km').fill('5100')
+    pag.get_by_text('Guardar entrada').click()
+    pag.get_by_role('button', name='▶ Reanudar km').wait_for(timeout=15000)
+    foto('34c-km-en-pausa.png')
+    pag.get_by_role('button', name='▶ Reanudar km').click()
+    pag.locator('input.km').fill('5130')
+    pag.get_by_text('Guardar entrada').click()
+    pag.get_by_role('button', name='⏸ Pausar km').wait_for(timeout=15000)
+    pag.get_by_role('button', name='■ Finalizar servicio').click()
+    pag.locator('input.km').fill('5200')
+    pag.get_by_text('Guardar entrada').click()
+    ps = []
+    for _ in range(160):
+        ps = [x for x in json.loads(archivos[json_ruta])['valores']['HISTORIAL'] if x.get('TRAYECTO') in ('pausa', 'reanuda')]
+        if len(ps) == 2: break
+        pag.wait_for_timeout(250)
+    assert [(x['TRAYECTO'], x['KM'], x['TEXTO']) for x in ps] == [('pausa', '5100', 'Pausa de km (no facturable).'), ('reanuda', '5130', 'Se reanudan los km.')], ps
+    pag.get_by_role('button', name='🏢 Llegada al despacho').first.click()
+    pag.locator('input.km').fill('5210')
+    pag.get_by_text('Guardar entrada').click()
+    pag.locator('.resumen-dia', has_text='en pausa 30').wait_for(timeout=15000)
+    print('Pausa de km:', pag.locator('.resumen-dia').first.inner_text())
+
     # --- Servicio sin cerrar (0441: inicio de hace 2 días sin fin) ---
     hace2 = datetime.now() - timedelta(days=2)
     r41 = f'{E}/0441 - EDP0151 - Bruno Inventado/Información 0441.json'

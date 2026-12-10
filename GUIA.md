@@ -245,3 +245,10 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - La app junta cada salida con su llegada aunque haya días entre medias. Los **km facturables del viaje** son llegada − salida y se cuentan **el día de la llegada** (los días de en medio no suman, para no contar dos veces).
 - Mientras dura el viaje, arriba del historial se ve «🧳 De viaje: saliste del despacho el …» (hasta 30 días), con el botón «Llegada al despacho».
 - El resumen de cada día del viaje muestra «🧳 viaje desde el …», los km del servicio y el recorrido del día (informativos). «📅 Mi día» lo muestra igual.
+
+## Pausar los km (1.28)
+
+- Para el tiempo muerto en que usas el coche para otra cosa y esos km **no se facturan**: **«⏸ Pausar km»** (con los km del coche) y, al terminar, **«▶ Reanudar km»** (con los km).
+- El botón «⏸ Pausar km» está en la barra de «Servicio iniciado» y en la de «Saliste del despacho / De viaje». Mientras dura la pausa sale una barra morada «⏸ Km en pausa desde las …» con el botón «▶ Reanudar km».
+- Lo recorrido entre la pausa y la reanudación se **resta** de los km facturables (también en viajes de varios días y en «Mi día»). Si llegas al despacho sin reanudar, se descuenta hasta la llegada.
+- Los km son obligatorios en la pausa y en la reanudación (sin ellos no se puede descontar).
