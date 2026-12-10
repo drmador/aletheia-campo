@@ -776,6 +776,11 @@ with sync_playwright() as pw:
     r41 = f'{E}/0441 - EDP0151 - Bruno Inventado/Información 0441.json'
     f41 = json.loads(archivos[r41])
     f41['valores'].setdefault('HISTORIAL', []).append({'FECHA': hace2.strftime('%d/%m/%Y'), 'HORA': '08:00', 'LUGAR': 'Calle Inventada 1', 'TEXTO': 'Se inicia servicio.', 'FOTOS': [], 'KM': '1000'})
+    # y un viaje de varios días: salida hace 3 días y llegada hoy (km facturables = llegada − salida)
+    hace3 = datetime.now() - timedelta(days=3)
+    f41['valores']['HISTORIAL'] += [
+        {'FECHA': hace3.strftime('%d/%m/%Y'), 'HORA': '16:00', 'LUGAR': '', 'TEXTO': 'Salida del despacho.', 'FOTOS': [], 'KM': '900', 'TRAYECTO': 'salida', 'ordenador': 'Móvil'},
+        {'FECHA': datetime.now().strftime('%d/%m/%Y'), 'HORA': '00:05', 'LUGAR': '', 'TEXTO': 'Llegada al despacho.', 'FOTOS': [], 'KM': '1500', 'TRAYECTO': 'llegada', 'ordenador': 'Móvil'}]
     archivos[r41] = json.dumps(f41, indent=4, ensure_ascii=False).encode()
     pag.get_by_label('Atrás').click()
     pag.locator('.lista li', has_text='0441').click()
@@ -793,6 +798,8 @@ with sync_playwright() as pw:
     pag.locator('header h1', has_text='Mi día').wait_for()
     pag.locator('.fila-dia', has_text='0440').wait_for()
     pag.get_by_text('Total del día').wait_for()
+    fila41 = pag.locator('.fila-dia', has_text='0441')
+    assert 'viaje desde el ' + hace3.strftime('%d/%m/%Y') in fila41.inner_text() and '600\u00a0km facturables del viaje' in fila41.inner_text(), fila41.inner_text()
     foto('37-mi-dia.png')
     pag.get_by_label('Día anterior').click(); pag.get_by_label('Día anterior').click()
     pag.locator('.fila-dia', has_text='0441').wait_for()

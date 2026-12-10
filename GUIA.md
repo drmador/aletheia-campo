@@ -238,3 +238,10 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - Encima del buscador del historial hay un selector de día: **◀** va al día anterior con entradas, **▶** al siguiente, y el desplegable muestra todos los días con su número de entradas («Hoy», «Ayer», «vie · 20/11/2026 (3)»…).
 - Al elegir un día solo se ven sus entradas, con el resumen de ese día (servicio, km, entradas y fotos). «Todos los días» vuelve a mostrarlo todo.
 - Se puede combinar con el buscador: por ejemplo, un día concreto y una matrícula.
+
+## Viajes de varios días (1.27)
+
+- **Día de salida:** «🏢 Salida del despacho» con los km. **Cada día de trabajo:** «▶ Inicio» y «■ Fin de servicio» con km. **Al volver:** «🏢 Llegada al despacho» con los km.
+- La app junta cada salida con su llegada aunque haya días entre medias. Los **km facturables del viaje** son llegada − salida y se cuentan **el día de la llegada** (los días de en medio no suman, para no contar dos veces).
+- Mientras dura el viaje, arriba del historial se ve «🧳 De viaje: saliste del despacho el …» (hasta 30 días), con el botón «Llegada al despacho».
+- El resumen de cada día del viaje muestra «🧳 viaje desde el …», los km del servicio y el recorrido del día (informativos). «📅 Mi día» lo muestra igual.

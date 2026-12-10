@@ -713,4 +713,33 @@ await prueba('vehículos editados desde el móvil: solo lo cambiado, manda el PC
   assert.equal(t1, t0.replace('"COLOR": "Gris",\n                "TITULAR": ""', '"COLOR": "Negro",\n                "TITULAR": ""'));
 });
 
+await prueba('viaje de varios días: km facturables de la salida a la llegada, contados el día de la llegada', () => {
+  const e = (FECHA, HORA, TEXTO, KM, TRAYECTO) => ({ FECHA, HORA, LUGAR: '', TEXTO, FOTOS: [], ...(KM ? { KM } : {}), ...(TRAYECTO ? { TRAYECTO } : {}) });
+  const viaje = [
+    e('14/12/2026', '16:00', 'Salida del despacho.', '10000', 'salida'),
+    e('15/12/2026', '08:00', 'Se inicia servicio.', '10450'),
+    e('15/12/2026', '10:00', 'Sale hacia el polígono (inventado).'),
+    e('15/12/2026', '19:00', 'Finaliza servicio.', '10520'),
+    e('16/12/2026', '08:30', 'Se inicia servicio.', '10530'),
+    e('16/12/2026', '18:00', 'Finaliza servicio.', '10600'),
+    e('17/12/2026', '09:00', 'Llegada al despacho.', '11080', 'llegada'),
+  ];
+  assert.deepEqual(L.viajes(viaje).map((v) => [v.desde, v.hasta, v.km, v.variosDias]), [['14/12/2026', '17/12/2026', 1080, true]]);
+  const d14 = L.resumenDia(viaje, '14/12/2026'), d15 = L.resumenDia(viaje, '15/12/2026'), d17 = L.resumenDia(viaje, '17/12/2026');
+  assert.equal(d14.kmFacturables, null); assert.equal(d14.viaje.desde, '14/12/2026');
+  assert.equal(d15.kmFacturables, null); assert.equal(d15.kmServicio, 70); assert.equal(d15.kmDia, 70); assert.equal(d15.viaje.enCurso, false);
+  assert.equal(d17.kmFacturables, 1080); assert.ok(d17.conTrayecto);
+  // la suma de todos los días da el viaje entero (sin contar dos veces)
+  const total = ['14/12/2026', '15/12/2026', '16/12/2026', '17/12/2026'].reduce((t, d) => t + (L.resumenDia(viaje, d)?.kmFacturables || 0), 0);
+  assert.equal(total, 1080);
+  // aún de viaje: la barra «Saliste del despacho» sigue días después
+  const enCurso = viaje.slice(0, 4);
+  assert.equal(L.trayectoAbierto(enCurso, new Date(2026, 11, 16, 12))?.FECHA, '14/12/2026');
+  assert.equal(L.resumenDia(enCurso, '15/12/2026').viaje.enCurso, true);
+  // un día normal (salida y llegada el mismo día) sigue igual que antes
+  const normal = [e('18/12/2026', '07:40', 'Salida del despacho.', '11080', 'salida'), e('18/12/2026', '09:00', 'Se inicia servicio.', '11100'), e('18/12/2026', '13:00', 'Finaliza servicio.', '11130'), e('18/12/2026', '14:00', 'Llegada al despacho.', '11160', 'llegada')];
+  const dn = L.resumenDia([...viaje, ...normal], '18/12/2026');
+  assert.equal(dn.viaje, undefined); assert.equal(dn.kmFacturables, 80); assert.equal(dn.kmTrayecto, 50);
+});
+
 console.log(`\n${ok} pruebas superadas.`);

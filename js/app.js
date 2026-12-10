@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.26.0';
+const VERSION_APP = '1.27.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -717,7 +717,14 @@ async function vistaHistorial(carpeta, valores) {
     const partes = [];
     if (rd.tramos.length) partes.push('servicio ' + rd.tramos.map(([a, b]) => `${a}–${b}`).join(', ') + ` (${L.duracionHM(rd.minutos)})`);
     if (rd.abiertoDesde) partes.push(`en curso desde las ${rd.abiertoDesde}`);
-    if (rd.kmFacturables != null) {
+    if (rd.viaje) {
+      // Viaje de varios días: los km facturables son los del viaje entero y se cuentan el día de la llegada
+      const v = rd.viaje;
+      partes.push(`🧳 viaje desde el ${v.desde}` + (v.enCurso ? ' (sigue en curso)' : ` hasta el ${v.hasta}`)
+        + (rd.kmFacturables != null ? `: 🚗 ${L.formatoKM(rd.kmFacturables)}\u00a0km facturables en total` : v.enCurso ? '' : ': faltan km en la salida o la llegada'));
+      if (rd.kmServicio != null) partes.push(`servicio ${L.formatoKM(rd.kmServicio)}\u00a0km`);
+      if (rd.kmDia != null) partes.push(`recorrido del día ${L.formatoKM(rd.kmDia)}\u00a0km`);
+    } else if (rd.kmFacturables != null) {
       const det = [rd.kmServicio != null ? `servicio ${L.formatoKM(rd.kmServicio)}` : '', rd.kmTrayecto != null ? `trayecto ${L.formatoKM(rd.kmTrayecto)}` : ''].filter(Boolean).join(' · ');
       partes.push(`🚗 ${rd.conTrayecto ? 'facturables ' : ''}${L.formatoKM(rd.kmFacturables)}\u00a0km` + (det ? ` (${det})` : ''));
     }
@@ -727,7 +734,8 @@ async function vistaHistorial(carpeta, valores) {
   if (rd) out.push(h('div', { class: 'resumen-dia' }, h('strong', {}, 'Hoy: '), textoResumen(rd)));
   const enRuta = L.trayectoAbierto([...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)]);
   if (enRuta && !abierto) out.push(h('div', { class: 'servicio-abierto en-ruta' },
-    h('div', {}, h('strong', {}, `🏢 Saliste del despacho a las ${enRuta.HORA}`), enRuta.FECHA !== L.fechaES() ? ` del ${enRuta.FECHA}` : '', enRuta.KM ? ` · 🚗\u00a0${L.formatoKM(enRuta.KM)}\u00a0km` : ''),
+    h('div', {}, h('strong', {}, enRuta.FECHA !== L.fechaES() ? `🧳 De viaje: saliste del despacho el ${enRuta.FECHA} a las ${enRuta.HORA}` : `🏢 Saliste del despacho a las ${enRuta.HORA}`), enRuta.KM ? ` · 🚗\u00a0${L.formatoKM(enRuta.KM)}\u00a0km` : '',
+      enRuta.FECHA !== L.fechaES() ? h('div', { class: 'sub' }, 'Los km del viaje (llegada − salida) se contarán cuando pulses «Llegada al despacho».') : null),
     h('button', { class: 'boton', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'llegada' }) }, '🏢 Llegada al despacho')));
   if (olvidado) out.push(h('div', { class: 'servicio-abierto olvidado' },
     h('div', {}, h('strong', {}, `⚠ El servicio iniciado el ${olvidado.entrada.FECHA} a las ${olvidado.entrada.HORA} sigue abierto`),
@@ -1951,7 +1959,8 @@ vistas.miDia = async ({ fecha } = {}) => {
       const partes = [];
       if (rd.tramos.length) partes.push('▶ ' + rd.tramos.map(([x, y]) => `${x}–${y}`).join(', ') + ` (${L.duracionHM(rd.minutos)})`);
       if (rd.abiertoDesde) partes.push(`en curso desde las ${rd.abiertoDesde}`);
-      if (rd.kmFacturables != null) partes.push(`🚗 ${rd.conTrayecto ? 'facturables ' : ''}${L.formatoKM(rd.kmFacturables)}\u00a0km`);
+      if (rd.viaje) partes.push(`🧳 viaje desde el ${rd.viaje.desde}${rd.viaje.enCurso ? ' (en curso)' : ' hasta el ' + rd.viaje.hasta}` + (rd.kmFacturables != null ? `: 🚗 ${L.formatoKM(rd.kmFacturables)}\u00a0km facturables del viaje` : ''));
+      else if (rd.kmFacturables != null) partes.push(`🚗 ${rd.conTrayecto ? 'facturables ' : ''}${L.formatoKM(rd.kmFacturables)}\u00a0km`);
       partes.push(`${rd.entradas} ${rd.entradas === 1 ? 'entrada' : 'entradas'}`, `${rd.fotos} ${rd.fotos === 1 ? 'foto' : 'fotos'}`);
       main.append(h('button', { class: 'tarjeta fila-dia', type: 'button', onclick: () => ir('expediente', { carpeta, pestana: 'historial' }) },
         h('div', {}, h('strong', {}, carpeta.numero), ' · ', carpeta.investigado || carpeta.edp || carpeta.name || ''),

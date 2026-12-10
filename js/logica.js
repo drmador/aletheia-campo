@@ -274,7 +274,7 @@ export function tipoTrayecto(e) {
   if (/^(llegada|regreso|vuelta) al despacho/i.test(x)) return 'llegada';
   return null;
 }
-/** Si la última entrada de trayecto (hoy o ayer) es una SALIDA, la devuelve: falta registrar la llegada. */
+/** Si la última entrada de trayecto es una SALIDA (de los últimos 30 días: viajes de varios días), la devuelve: falta la llegada. */
 export function trayectoAbierto(entradas, ahora = new Date()) {
   let ultima = null;
   for (const e of entradas || []) if (e && tipoTrayecto(e) && (!ultima || ordenEntrada(e) >= ordenEntrada(ultima))) ultima = e;
@@ -282,8 +282,33 @@ export function trayectoAbierto(entradas, ahora = new Date()) {
   const [d, m, a] = limpiaTexto(ultima.FECHA).split('/').map(Number);
   if (!a) return null;
   const dias = Math.round((new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate()) - new Date(a, m - 1, d)) / 86400000);
-  return dias >= 0 && dias <= 1 ? ultima : null;
+  return dias >= 0 && dias <= 30 ? ultima : null;
 }
+
+/**
+ * Viajes: cada «Salida del despacho» con la «Llegada al despacho» siguiente, aunque haya días entre medias.
+ * Devuelve [{ salida, llegada (o null si sigue de viaje), desde, hasta, km (llegada − salida, o null), variosDias }].
+ */
+export function viajes(entradas) {
+  const ord = (entradas || []).map((e, i) => [e, i]).filter(([e]) => e && tipoTrayecto(e) && esFechaES(limpiaTexto(e.FECHA)))
+    .sort(([a, ia], [b, ib]) => ordenEntrada(a).localeCompare(ordenEntrada(b)) || ia - ib).map(([e]) => e);
+  const kmDe = (e) => Number(limpiarKM(e?.KM).km) || null;
+  const out = [];
+  let abierto = null;
+  const cerrar = (llegada) => {
+    const ks = kmDe(abierto), kl = kmDe(llegada);
+    const hasta = llegada ? limpiaTexto(llegada.FECHA) : null;
+    out.push({ salida: abierto, llegada, desde: limpiaTexto(abierto.FECHA), hasta, km: ks && kl && kl >= ks ? kl - ks : null, variosDias: !llegada || hasta !== limpiaTexto(abierto.FECHA) });
+    abierto = null;
+  };
+  for (const e of ord) {
+    if (tipoTrayecto(e) === 'salida') { if (!abierto) abierto = e; } // una segunda salida sin llegada: cuenta desde la primera
+    else if (abierto) cerrar(e);
+  }
+  if (abierto) cerrar(null);
+  return out;
+}
+const numFecha = (f) => { const [d, m, a] = String(f).split('/').map(Number); return a * 10000 + m * 100 + d; };
 
 // ---------- Servicio abierto (inicio sin fin) ----------
 export const esInicioServicio = (t) => /^se inicia servicio/i.test(limpiaTexto(t).replace(/\s+/g, ' '));
@@ -487,12 +512,27 @@ export function resumenDia(entradas, fecha) {
   const km = (e) => Number(limpiarKM(e?.KM).km) || null;
   const primero = (f) => delDia.find((e) => f(e) && km(e));
   const ultimo = (f) => [...delDia].reverse().find((e) => f(e) && km(e));
-  // Facturables: de la salida del despacho a la llegada; si falta alguna, la mayor lectura menos la menor
-  const sal = primero((e) => tipoTrayecto(e) === 'salida'), lle = ultimo((e) => tipoTrayecto(e) === 'llegada');
-  const kmFacturables = sal && lle && km(lle) >= km(sal) ? km(lle) - km(sal) : kms.length >= 2 ? Math.max(...kms) - Math.min(...kms) : null;
   // Durante el servicio (informativo: lo que se movió el investigado)
   const ini = primero((e) => esInicioServicio(e.TEXTO)), fin = ultimo((e) => esFinServicio(e.TEXTO));
   const kmServicio = ini && fin && km(fin) >= km(ini) ? km(fin) - km(ini) : null;
+  // ¿Es un día de un viaje de varios días? Entonces los km facturables son los del viaje entero
+  // (llegada − salida), y se cuentan el día de la llegada; los días de en medio no suman (no se cuenta dos veces).
+  const viaje = viajes(entradas).find((v) => v.variosDias && numFecha(v.desde) <= numFecha(fecha) && (!v.hasta || numFecha(fecha) <= numFecha(v.hasta)));
+  if (viaje) {
+    const esLlegada = viaje.hasta === fecha;
+    return {
+      entradas: delDia.filter((e) => !tipoTrayecto(e)).length,
+      fotos: delDia.reduce((s, e) => s + (Array.isArray(e.FOTOS) ? e.FOTOS.length : 0), 0),
+      tramos, abiertoDesde: abierto, minutos,
+      kmDesde: kms.length >= 2 ? Math.min(...kms) : null, kmHasta: kms.length >= 2 ? Math.max(...kms) : null,
+      kmDia: kms.length >= 2 ? Math.max(...kms) - Math.min(...kms) : null,
+      kmFacturables: esLlegada ? viaje.km : null, kmServicio, kmTrayecto: null, conTrayecto: esLlegada && viaje.km != null,
+      viaje: { desde: viaje.desde, hasta: viaje.hasta, km: viaje.km, enCurso: !viaje.llegada },
+    };
+  }
+  // Facturables: de la salida del despacho a la llegada; si falta alguna, la mayor lectura menos la menor
+  const sal = primero((e) => tipoTrayecto(e) === 'salida'), lle = ultimo((e) => tipoTrayecto(e) === 'llegada');
+  const kmFacturables = sal && lle && km(lle) >= km(sal) ? km(lle) - km(sal) : kms.length >= 2 ? Math.max(...kms) - Math.min(...kms) : null;
   return {
     entradas: delDia.filter((e) => !tipoTrayecto(e)).length,
     fotos: delDia.reduce((s, e) => s + (Array.isArray(e.FOTOS) ? e.FOTOS.length : 0), 0),
