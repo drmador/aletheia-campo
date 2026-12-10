@@ -769,4 +769,19 @@ await prueba('pausa de km: lo recorrido en pausa no se factura', () => {
   assert.equal(L.pausaAbierta(dia, new Date(2026, 11, 11, 16)), null);
 });
 
+await prueba('enlace de Google Maps pegado en el PC para cada dirección (DIRECCION_N__MAPA)', () => {
+  const v = {
+    DIRECCION_1: 'Rúa Inventada 12, 3º B', DIRECCION_1__MAPA: 'https://maps.app.goo.gl/AbCdEfGh123456789', DIRECCION_1__MAPADIR: ' Rúa Inventada 12, 3º B ',
+    DIRECCION_2: 'Camiño Ficticio 4', DIRECCION_2__MAPA: 'https://www.google.com/maps/place/42.2650,-8.7840', DIRECCION_2__MAPADIR: 'Camino Ficticio 4',
+    DIRECCION_3: 'Avenida Imaginaria 7',
+    DIRECCION_4: 'x', DIRECCION_4__MAPA: 'javascript:alert(1)',
+  };
+  assert.deepEqual(L.enlaceDeDireccion(v, 'DIRECCION_1'), { url: 'https://maps.app.goo.gl/AbCdEfGh123456789', coords: null, aviso: false });
+  assert.deepEqual(L.enlaceDeDireccion(v, 'DIRECCION_2'), { url: 'https://www.google.com/maps/place/42.2650,-8.7840', coords: '42.265,-8.784', aviso: true });
+  assert.equal(L.enlaceDeDireccion(v, 'DIRECCION_3'), null);
+  assert.equal(L.enlaceDeDireccion(v, 'DIRECCION_4'), null, 'solo http(s)');
+  assert.equal(L.coordsDeEnlace('https://www.google.com/maps/place/Rúa+Inventada/@42.2401,-8.7208,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d42.24123!4d-8.72099'), '42.24123,-8.72099');
+  assert.equal(L.coordsDeEnlace('https://maps.google.com/?q=42.1,-8.5'), '42.1,-8.5');
+});
+
 console.log(`\n${ok} pruebas superadas.`);

@@ -5,7 +5,7 @@
 //  Todo el texto de la ficha se pinta como texto, nunca como HTML.
 // ============================================================
 import { CAMPOS } from './campos.js';
-import { etiquetaCampo, enlaceMaps, enlaceRuta, vehiculosDeCampo, claveMatricula } from './logica.js';
+import { etiquetaCampo, enlaceMaps, enlaceRuta, vehiculosDeCampo, claveMatricula, enlaceDeDireccion } from './logica.js';
 
 /** h('div', {class:'x', onclick: fn}, 'texto', otroNodo) */
 export function h(tag, props = {}, ...hijos) {
@@ -66,7 +66,19 @@ export const linkMapa = (consulta, txt = '📍 Mapa') =>
 /** «📍 Mapa» y «🧭 Cómo llegar» para una dirección */
 export const linkRuta = (consulta) =>
   h('a', { href: enlaceRuta(consulta), target: '_blank', rel: 'noopener noreferrer', class: 'mapa ruta' }, '🧭 Cómo llegar');
-export const linksLugar = (consulta) => h('span', { class: 'enlaces-lugar' }, linkMapa(consulta), ' ', linkRuta(consulta));
+/**
+ * Si en el PC se pegó el enlace de Google Maps de esa dirección, se usa ese enlace (como hace el PC);
+ * «Cómo llegar» va a sus coordenadas si el enlace las lleva y, si no (enlaces cortos maps.app.goo.gl), abre el mismo sitio.
+ * Si la dirección cambió después de pegar el enlace, se usa igual y se avisa (como el «Enlace ⚠» del PC).
+ */
+export const linksLugar = (consulta, guardado = null) => {
+  if (!guardado) return h('span', { class: 'enlaces-lugar' }, linkMapa(consulta), ' ', linkRuta(consulta));
+  const a = (href, txt, cls) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', class: cls }, txt);
+  return h('span', { class: 'enlaces-lugar' },
+    a(guardado.url, '📍 Mapa', 'mapa'), ' ',
+    a(guardado.coords ? enlaceRuta(guardado.coords) : guardado.url, '🧭 Cómo llegar', 'mapa ruta'),
+    guardado.aviso ? h('span', { class: 'aviso-enlace', title: 'La dirección se cambió después de pegar el enlace en el PC' }, ' ⚠ la dirección cambió después de poner el enlace') : null);
+};
 export const lugarConMapa = (lugar) => (lugar ? h('span', {}, lugar, ' ', linkMapa(consultaMapa({}, {}, lugar))) : null);
 
 function valorBonito(etq, v) {
@@ -133,7 +145,7 @@ export function vistaDatos(valores, pintarFotos, abrirPdf) {
         const de = textoPersona(valores[c.etiqueta + '_DE']);
         const extra = [texto(valores[c.etiqueta + '_TIPO']), de ? 'De: ' + de : ''].filter(Boolean).join(' · ');
         const notas = texto(valores[c.etiqueta + '_NOTAS']);
-        filas.push(fila(c.texto, texto(v), segunda ? h('div', { class: 'sub' }, segunda) : null, linksLugar(consultaMapa(c, valores, v)),
+        filas.push(fila(c.texto, texto(v), segunda ? h('div', { class: 'sub' }, segunda) : null, linksLugar(consultaMapa(c, valores, v), enlaceDeDireccion(valores, c.etiqueta)),
           extra ? h('div', { class: 'sub' }, extra) : null, notas ? h('div', { class: 'sub' }, notas) : null));
         continue;
       }
@@ -201,7 +213,7 @@ function tarjetaIdentificacion(v, pintarFotos) {
         nombre ? h('div', { class: 'ident-nombre' }, nombre) : null,
         edad ? h('div', {}, edad) : null,
         fisico.length ? h('div', { class: 'sub' }, fisico.join(' · ')) : null)),
-    domTxt ? h('div', { class: 'ident-linea' }, '🏠 ', domTxt, ' ', linksLugar(consultaMapa(def, v, v[`DIRECCION_${dom}`]))) : null,
+    domTxt ? h('div', { class: 'ident-linea' }, '🏠 ', domTxt, ' ', linksLugar(consultaMapa(def, v, v[`DIRECCION_${dom}`]), enlaceDeDireccion(v, `DIRECCION_${dom}`))) : null,
     mats.length ? h('div', { class: 'ident-linea' }, '🚗 ', mats.map((x) => h('span', { class: 'matricula' }, texto(x.MATRICULA))), ' ',
       h('span', { class: 'sub' }, mats.map((x) => [x.MARCA, x.MODELO, x.COLOR].map(texto).filter(Boolean).join(' ')).join(' · '))) : null,
     trabajos.length ? h('div', { class: 'ident-linea ident-trabajos' }, h('span', {}, '💼'), h('div', {}, trabajos)) : null);

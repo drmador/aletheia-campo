@@ -252,3 +252,10 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - El botón «⏸ Pausar km» está en la barra de «Servicio iniciado» y en la de «Saliste del despacho / De viaje». Mientras dura la pausa sale una barra morada «⏸ Km en pausa desde las …» con el botón «▶ Reanudar km».
 - Lo recorrido entre la pausa y la reanudación se **resta** de los km facturables (también en viajes de varios días y en «Mi día»). Si llegas al despacho sin reanudar, se descuenta hasta la llegada.
 - Los km son obligatorios en la pausa y en la reanudación (sin ellos no se puede descontar).
+
+## Enlace de Google Maps del PC (1.29)
+
+- Si en el PC pegaste el enlace de Google Maps de una dirección del investigado (botón «Enlace…», direcciones 1 a 4), «📍 Mapa» abre **ese enlace** en vez de buscar por el texto.
+- «🧭 Cómo llegar» va a las coordenadas del enlace si las lleva (enlaces largos); con los enlaces cortos (maps.app.goo.gl) abre el mismo sitio y allí pulsas «Indicaciones».
+- Si la dirección se cambió después de pegar el enlace, se usa igual y sale «⚠ la dirección cambió después de poner el enlace» (como el «Enlace ⚠» del PC).
+- Sin enlace, se busca por el texto de la dirección, como antes. Trabajos y propiedades no tienen enlace propio: se buscan por el texto.

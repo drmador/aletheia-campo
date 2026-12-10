@@ -581,6 +581,29 @@ with sync_playwright() as pw:
     assert ruta_href.startswith('https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=') and 'Vigo' in unquote(ruta_href), ruta_href
     pag.get_by_role('tab', name='Historial').click()
 
+    # --- Enlace de Google Maps pegado en el PC (DIRECCION_N__MAPA): se usa en vez de buscar por el texto ---
+    f = json.loads(archivos[json_ruta])
+    f['valores']['DIRECCION_1__MAPA'] = 'https://maps.app.goo.gl/AbCdEfGh123456789'
+    f['valores']['DIRECCION_1__MAPADIR'] = f['valores']['DIRECCION_1']
+    archivos[json_ruta] = json.dumps(f, indent=4, ensure_ascii=False).encode()
+    pag.get_by_label('Actualizar').click()
+    pag.get_by_role('tab', name='Datos').click()
+    pag.wait_for_function("document.querySelector('section.identificacion a.mapa')?.href === 'https://maps.app.goo.gl/AbCdEfGh123456789'", timeout=15000)
+    assert pag.locator('section.identificacion a.ruta').first.get_attribute('href') == 'https://maps.app.goo.gl/AbCdEfGh123456789'
+    assert pag.locator('.aviso-enlace').count() == 0
+    # enlace largo con coordenadas y dirección cambiada después: «Cómo llegar» a las coordenadas y aviso
+    f = json.loads(archivos[json_ruta])
+    f['valores']['DIRECCION_1__MAPA'] = 'https://www.google.com/maps/place/42.2650,-8.7840'
+    f['valores']['DIRECCION_1__MAPADIR'] = 'Otra dirección anterior (inventada)'
+    archivos[json_ruta] = json.dumps(f, indent=4, ensure_ascii=False).encode()
+    pag.get_by_label('Actualizar').click()
+    pag.get_by_role('tab', name='Datos').click()
+    pag.locator('section.identificacion .aviso-enlace').wait_for(timeout=15000)
+    assert unquote(pag.locator('section.identificacion a.ruta').first.get_attribute('href')).endswith('destination=42.265,-8.784')
+    assert pag.locator('.tarjeta', has_text='Dirección 1').locator('a.mapa').first.get_attribute('href') == 'https://www.google.com/maps/place/42.2650,-8.7840'
+    foto('9b-enlace-mapa-pc.png')
+    pag.get_by_role('tab', name='Historial').click()
+
     # --- Vídeo: con datos móviles espera al Wi-Fi; sube por trozos con su huella ---
     import hashlib
     video = os.urandom(6 * 1024 * 1024 + 12345)

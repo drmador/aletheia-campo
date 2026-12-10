@@ -997,6 +997,28 @@ export function etiquetaCampo(k) {
 export function enlaceMaps(direccion) {
   return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(direccion);
 }
+/**
+ * Enlace de Google Maps pegado en el PC para una dirección del investigado (botón «Enlace…»):
+ * DIRECCION_N__MAPA (la URL) y DIRECCION_N__MAPADIR (el texto de la dirección cuando se pegó).
+ * Devuelve { url, coords, aviso } o null. aviso = la dirección cambió después de pegar el enlace.
+ */
+export function enlaceDeDireccion(valores, etiqueta) {
+  const url = limpiaTexto(valores?.[etiqueta + '__MAPA']).trim();
+  if (!/^https?:\/\/\S+$/i.test(url)) return null; // como el PC: solo http:// o https://
+  const dir = limpiaTexto(valores?.[etiqueta + '__MAPADIR']);
+  const aviso = (etiqueta + '__MAPADIR') in (valores || {}) && dir.trim() !== limpiaTexto(valores?.[etiqueta]).trim();
+  return { url, coords: coordsDeEnlace(url), aviso };
+}
+/** Coordenadas dentro de un enlace largo de Google Maps (/place/42.26,-8.78 · @42.26,-8.78 · q=42.26,-8.78…), o null. */
+export function coordsDeEnlace(url) {
+  const u = String(url || '');
+  const m = u.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/) // el punto exacto del sitio
+    || u.match(/[/@=](-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/)
+    || decodeURIComponent(u).match(/[/@=](-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/);
+  if (!m) return null;
+  const lat = Number(m[1]), lon = Number(m[2]);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? `${lat},${lon}` : null;
+}
 /** Ruta en coche desde donde estás hasta esa dirección (Google Maps calcula el origen). */
 export function enlaceRuta(direccion) {
   return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(direccion);

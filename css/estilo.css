@@ -311,3 +311,6 @@ video.video { width: 100%; max-height: 260px; border-radius: 10px; background: #
 /* 1.28: pausa de km */
 .servicio-abierto.en-pausa { border-color: #6b5bd6; background: rgba(107, 91, 214, .12); }
 .servicio-abierto .botones { margin-top: 8px; }
+
+/* 1.29: enlace de Maps del PC */
+.aviso-enlace { font-size: .8rem; color: #c77700; }
