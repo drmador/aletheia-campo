@@ -280,3 +280,10 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 
 - **⭐ Listos sin cobertura:** los expedientes marcados con ⭐ se guardan en el móvil (ficha y miniaturas de las fotos del investigado, vehículos, direcciones…; no las del historial) cuando hay Wi-Fi, como mucho cada 6 horas. En la lista se ve «📥 N de N ⭐ listos sin cobertura» y el enlace «Preparar ahora» (pregunta si quieres usar datos móviles). Al quitar la ⭐ se borran sus fotos del móvil; al cerrar sesión, todo.
 - **📋 Copiar el resumen del día:** botón junto a 📊 en el historial (el día elegido o hoy). Marcas qué se copia —expediente y fecha, nombre, horas de servicio, km, entradas, lugar, GPS, inicio/fin, salidas y llegadas al despacho, pausas, fotos, notas de voz—, ves cómo queda y pulsas «Copiar». La app recuerda tus casillas. Por defecto no incluye el nombre, el GPS ni las salidas/llegadas al despacho.
+
+## Novedades 1.33
+
+- **🗺 Ruta del día:** botón junto a 📋 en el historial. Abre Google Maps con el recorrido del día elegido: los sitios con GPS en orden de hora. Si hay más de 10, coge el primero, el último y otros repartidos entre medias. Los puntos repetidos en el mismo sitio cuentan una vez.
+- **La ruta en el resumen:** en «📋 Copiar el resumen» hay una casilla nueva, «Enlace de la ruta en Google Maps» (desmarcada por defecto). Añade al final del texto un enlace que quien lo reciba abre en el móvil o el ordenador. Si las salidas y llegadas al despacho están desmarcadas, la ruta tampoco las incluye.
+- **Enviar…:** en ese mismo cuadro, además de «Copiar», el botón «Enviar…» abre directamente WhatsApp, correo, etc. con el texto.
+- Ojo: el enlace lleva las coordenadas. Cualquiera que lo tenga ve el recorrido, y Google las recibe al abrirlo.

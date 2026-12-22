@@ -809,8 +809,12 @@ with sync_playwright() as pw:
     pag.locator('.dialogo').get_by_role('button', name='Copiar').click()
     pag.wait_for_selector('.capa-dialogo', state='detached')
     assert 'Exp. 0440' in pag.evaluate('navigator.clipboard.readText()')
+    # 🗺 ruta del día: en la prueba el GPS simulado es siempre el mismo sitio, así que avisa (la ruta se prueba en prueba.mjs)
+    pag.get_by_label('Ver la ruta del día').click()
+    pag.get_by_text('no tiene al menos dos sitios distintos con GPS', exact=False).wait_for()
     # recuerda las casillas
     pag.get_by_label('Copiar resumen del día').click()
+    pag.locator('.opciones-copia label', has_text='Enlace de la ruta').locator('input').check()
     assert pag.locator('.opciones-copia label', has_text='Salidas y llegadas al despacho').locator('input').is_checked()
     pag.locator('.dialogo').get_by_role('button', name='Cerrar').click()
 

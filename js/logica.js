@@ -1273,6 +1273,7 @@ export const OPCIONES_COPIA = [
   ['pausas', 'Pausas de km', false],
   ['fotos', 'Número de fotos y sus pies', false],
   ['notas', 'Indicar las notas de voz', true],
+  ['ruta', 'Enlace de la ruta en Google Maps', false],
 ];
 export const opcionesCopiaPorDefecto = () => Object.fromEntries(OPCIONES_COPIA.map(([k, , v]) => [k, v]));
 
@@ -1315,5 +1316,41 @@ export function textoResumenDia(entradas, fecha, opciones = {}, exp = {}) {
     }
     if (filas.length) { if (lin.length) lin.push(''); lin.push(...filas); }
   }
+  if (o.ruta) {
+    const r = enlaceRutaDia(limpias, fecha, { despacho: o.despacho });
+    if (r) { lin.push('', `Ruta (${r.puntos} ${r.puntos === 1 ? 'punto' : 'puntos'}${r.total > r.puntos ? ' de ' + r.total : ''}): ${r.url}`); }
+  }
   return lin.join('\n');
+}
+
+/**
+ * Enlace de Google Maps con el recorrido de un día: los puntos con GPS, en orden de hora, unidos como una ruta.
+ * Google admite pocas paradas en un enlace: si hay más de MAX, se cogen el primero, el último y repartidos entre medias.
+ * Devuelve { url, puntos, total } o null (menos de 2 puntos distintos).
+ */
+export function enlaceRutaDia(entradas, fecha, { despacho = true, max = 10 } = {}) {
+  const pts = [];
+  const delDia = sinAnuladas(entradas).filter((e) => limpiaTexto(e?.FECHA) === fecha).sort((a, b) => ordenEntrada(a).localeCompare(ordenEntrada(b)));
+  for (const e of delDia) {
+    if (!despacho && tipoTrayecto(e)) continue;
+    const m = limpiaTexto(e.GPS).match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+    if (!m) continue;
+    const p = [Number(m[1]), Number(m[2])];
+    const u = pts[pts.length - 1];
+    // el mismo sitio que el punto anterior (menos de ~50 m): no se repite
+    if (u && Math.abs(u[0] - p[0]) < 0.00045 && Math.abs(u[1] - p[1]) < 0.0006) continue;
+    pts.push(p);
+  }
+  if (pts.length < 2) return null;
+  let elegidos = pts;
+  if (pts.length > max) {
+    elegidos = [];
+    for (let i = 0; i < max; i++) elegidos.push(pts[Math.round(i * (pts.length - 1) / (max - 1))]);
+  }
+  const t = ([a, b]) => `${a},${b}`;
+  const medio = elegidos.slice(1, -1).map(t).join('|');
+  const url = 'https://www.google.com/maps/dir/?api=1&travelmode=driving'
+    + `&origin=${encodeURIComponent(t(elegidos[0]))}&destination=${encodeURIComponent(t(elegidos[elegidos.length - 1]))}`
+    + (medio ? `&waypoints=${encodeURIComponent(medio)}` : '');
+  return { url, puntos: elegidos.length, total: pts.length };
 }

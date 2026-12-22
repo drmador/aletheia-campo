@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.32.0';
+const VERSION_APP = '1.33.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -877,7 +877,13 @@ async function vistaHistorial(carpeta, valores, pintarDeNuevo = () => {}) {
     caja.addEventListener('input', filtrar);
     out.push(h('div', { class: 'nav-dia historial-dia' }, btAnt, selDia, btSig,
       h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Resumen del mes', title: 'Resumen del mes', onclick: () => ir('resumenMes', { carpeta, mes: (selDia.value || L.fechaES()).slice(3) }) }, '📊'),
-      h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Copiar resumen del día', title: 'Copiar resumen del día', onclick: () => copiarResumen(carpeta, todasBrutas, selDia.value || (dias.includes(L.fechaES()) ? L.fechaES() : dias[0])) }, '📋')),
+      h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Copiar resumen del día', title: 'Copiar resumen del día', onclick: () => copiarResumen(carpeta, todasBrutas, selDia.value || (dias.includes(L.fechaES()) ? L.fechaES() : dias[0])) }, '📋'),
+      h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Ver la ruta del día', title: 'Ver la ruta del día en Google Maps', onclick: () => {
+        const f = selDia.value || (dias.includes(L.fechaES()) ? L.fechaES() : dias[0]);
+        const r = L.enlaceRutaDia(todasBrutas, f);
+        if (!r) return aviso(`El ${f} no tiene al menos dos sitios distintos con GPS.`);
+        window.open(r.url, '_blank', 'noopener');
+      } }, '🗺')),
       resumenSel, h('div', { class: 'fila-buscar' }, caja, cuenta));
     setTimeout(filtrar, 0);
   }
@@ -2003,6 +2009,9 @@ async function copiarResumen(carpeta, entradas, fecha) {
         try { await navigator.clipboard.writeText(vista.value); aviso('📋 Resumen copiado'); cerrar(); }
         catch { vista.removeAttribute('readonly'); vista.select(); aviso('Mantén pulsado el texto y elige «Copiar»'); }
       } }, 'Copiar'),
+      navigator.share ? h('button', { class: 'boton sec', type: 'button', onclick: async () => {
+        try { await navigator.share({ text: vista.value }); cerrar(); } catch { /* cancelado */ }
+      } }, 'Enviar…') : null,
       h('button', { class: 'boton sec', type: 'button', onclick: cerrar }, 'Cerrar'))));
   pintarV();
   document.body.append(capa);
