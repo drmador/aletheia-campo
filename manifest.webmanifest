@@ -68,26 +68,13 @@
       ]
     },
     {
-      "name": "Inicio de servicio",
-      "short_name": "Inicio",
-      "description": "Inicio de servicio en el último expediente",
-      "url": "./?accion=inicio",
+      "name": "Inicio / fin de servicio",
+      "short_name": "Servicio",
+      "description": "Inicio de servicio, o fin si ya hay uno abierto, en el último expediente",
+      "url": "./?accion=servicio",
       "icons": [
         {
-          "src": "icons/atajo-inicio.png",
-          "sizes": "96x96",
-          "type": "image/png"
-        }
-      ]
-    },
-    {
-      "name": "Fin de servicio",
-      "short_name": "Fin",
-      "description": "Fin de servicio en el último expediente",
-      "url": "./?accion=fin",
-      "icons": [
-        {
-          "src": "icons/atajo-fin.png",
+          "src": "icons/atajo-servicio.png",
           "sizes": "96x96",
           "type": "image/png"
         }

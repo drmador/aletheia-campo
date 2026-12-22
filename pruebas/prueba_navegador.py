@@ -1073,6 +1073,31 @@ with sync_playwright() as pw:
     pag.get_by_text('↩ Último:').wait_for(timeout=15000)
     pag.wait_for_timeout(3000)
     assert len(json.loads(archivos[json_ruta])['valores']['HISTORIAL']) == n_hist, 'una marca sin completar no se sube'
+    # --- Atajo «Servicio»: abre «Inicio» o, si ya hay uno abierto, «Fin» ---
+    def atajo_servicio():
+        pag.goto('http://127.0.0.1:8765/?accion=servicio')
+        for d in '1357': pag.locator('.capa-bloqueo .teclado button', has_text=d).click()
+        pag.locator('.capa-bloqueo .teclado button', has_text='✓').click()
+        pag.locator('header h1', has_text='servicio').wait_for(timeout=15000)
+        return pag.locator('header h1').inner_text()
+    t1 = atajo_servicio()
+    assert 'Inicio de servicio' in t1, t1
+    pag.locator('input.km').fill('7000')
+    pag.get_by_text('Guardar entrada').click()
+    pag.locator('header h1', has_text='0440').wait_for()
+    t2 = atajo_servicio()
+    assert 'Fin de servicio' in t2, t2
+    pag.locator('input.km').fill('7040')
+    pag.get_by_text('Guardar entrada').click()
+    pag.locator('header h1', has_text='0440').wait_for()
+    print('Atajo Servicio:', t1, '→', t2)
+    n_hist = len(json.loads(archivos[json_ruta])['valores']['HISTORIAL'])
+    for _ in range(80):
+        n_hist = len(json.loads(archivos[json_ruta])['valores']['HISTORIAL'])
+        if not pag.evaluate('''() => new Promise((ok) => { const r = indexedDB.open('aletheia-campo'); r.onsuccess = () => { const q = r.result.transaction('pendientes').objectStore('pendientes').getAll(); q.onsuccess = () => ok(q.result.filter((p) => !p.marca).length); }; })'''): break
+        pag.wait_for_timeout(250)
+    n_hist = len(json.loads(archivos[json_ruta])['valores']['HISTORIAL'])
+
     # --- Aviso de entradas atascadas (más de 3 h sin subirse) ---
     pag.evaluate('''() => new Promise((ok) => { const r = indexedDB.open('aletheia-campo'); r.onsuccess = () => {
       const t = r.result.transaction('pendientes', 'readwrite'), st = t.objectStore('pendientes');

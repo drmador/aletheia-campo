@@ -10,13 +10,13 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.31.0';
+const VERSION_APP = '1.31.1';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
 let desbloqueada = false;
 // Atajo del icono (mantener pulsado): ./?accion=nota|entrada|inicio|fin → en el último expediente
-const ACCIONES = { nota: ['notaVoz', {}], entrada: ['nuevaEntrada', {}], inicio: ['nuevaEntrada', { tipo: 'inicio' }], fin: ['nuevaEntrada', { tipo: 'fin' }], marca: ['expediente', { pestana: 'historial' }] };
+const ACCIONES = { nota: ['notaVoz', {}], entrada: ['nuevaEntrada', {}], inicio: ['nuevaEntrada', { tipo: 'inicio' }], fin: ['nuevaEntrada', { tipo: 'fin' }], marca: ['expediente', { pestana: 'historial' }], servicio: ['nuevaEntrada', { tipo: 'inicio' }] };
 let accionPendiente = new URLSearchParams(location.search).get('accion');
 if (accionPendiente) history.replaceState(null, '', location.pathname);
 let ocultaDesde = 0;
@@ -365,7 +365,15 @@ async function trasDesbloquear() {
     }
     history.replaceState({ vista: 'directorio', args: {} }, '');
     history.pushState({ vista: 'expediente', args: { carpeta: ultimo } }, '');
-    ir(accion[0], { carpeta: ultimo, ...accion[1] });
+    let args = accion[1];
+    if (accion === ACCIONES.servicio) {
+      // Un solo atajo para los dos: si hay un servicio abierto en ese expediente, «Fin»; si no, «Inicio»
+      const ficha = await cache.get('ficha:' + ultimo.id);
+      const pend = (await pendientes.todos()).filter((p) => p.carpetaId === ultimo.id && p.tipo !== 'vehiculo').sort((a, b) => a.creado - b.creado);
+      const todas = L.sinAnuladas([...(Array.isArray(ficha?.obj?.valores?.HISTORIAL) ? ficha.obj.valores.HISTORIAL : []), ...pend.map((p) => p.entrada)]);
+      args = { tipo: L.servicioAbierto(todas) || L.servicioSinCerrar(todas) ? 'fin' : 'inicio', ...(L.servicioSinCerrar(todas) ? { olvidado: true } : {}) };
+    }
+    ir(accion[0], { carpeta: ultimo, ...args });
   } else {
     ir(raiz ? 'directorio' : 'elegirRaiz', {}, { reemplazar: true });
   }

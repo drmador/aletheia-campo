@@ -6,7 +6,7 @@ const ARCHIVOS = [
   'js/app.js', 'js/config.js', 'js/almacen.js', 'js/auth.js', 'js/graph.js',
   'js/logica.js', 'js/operaciones.js', 'js/bloqueo.js', 'js/vistas.js', 'js/campos.js',
   'icons/icono.svg', 'icons/icono-192.png', 'icons/icono-512.png',
-  'icons/atajo-marca.png', 'icons/atajo-nota.png', 'icons/atajo-entrada.png', 'icons/atajo-inicio.png', 'icons/atajo-fin.png',
+  'icons/atajo-marca.png', 'icons/atajo-servicio.png', 'icons/atajo-nota.png', 'icons/atajo-entrada.png', 'icons/atajo-inicio.png', 'icons/atajo-fin.png',
 ];
 
 self.addEventListener('install', (e) => {
