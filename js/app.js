@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.29.0';
+const VERSION_APP = '1.30.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -392,6 +392,7 @@ async function hayWifi() {
 }
 const tamañoTexto = (b) => (b >= 1024 * 1024 * 1024 ? (b / 1024 / 1024 / 1024).toFixed(1) + ' GB' : b >= 1024 * 1024 ? Math.round(b / 1024 / 1024) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
 
+let enCursoId = null; // la entrada pendiente que se está subiendo ahora mismo (esa no se puede corregir)
 async function sincronizar() {
   if (sincronizando || !enLinea() || !desbloqueada) return;
   sincronizando = true; // se marca ANTES de esperar nada: así nunca hay dos subidas a la vez
@@ -406,7 +407,11 @@ async function sincronizar() {
   try {
     const ops = await obtenerOps();
     ultimoErrorSesion = false;
-    for (const p of lista) {
+    for (const p0 of lista) {
+      // Se vuelve a leer justo antes: puede haberse corregido, completado o descartado mientras tanto
+      const p = await pendientes.get(p0.id);
+      if (!p || p.esperando || p.conflicto) continue;
+      enCursoId = p.id;
       try {
         // (el último error se mantiene visible mientras se reintenta; desaparece solo al subir de verdad)
         await (p.tipo === 'vehiculo' ? ops.procesarVehiculo : ops.procesarPendiente)(p, (q) => pendientes.guardar({ ...q }));
@@ -423,6 +428,7 @@ async function sincronizar() {
     if (e instanceof auth.SesionCaducada) ultimoErrorSesion = true;
   } finally {
     progresoSubida = null;
+    enCursoId = null;
     sincronizando = false;
     actualizarChip();
     if (alSincronizar) alSincronizar(subidas);
@@ -505,12 +511,14 @@ vistas.directorio = async () => {
   let datos = (await cache.get('directorio')) || null;
   // ¿Algún servicio iniciado y sin cerrar desde hace más de 10 h? (con las fichas guardadas y lo pendiente)
   historialesGuardados().then((hs) => {
-    const avisos = hs.map((x) => ({ ...x, olvidado: L.servicioSinCerrar(x.entradas) })).filter((x) => x.olvidado);
+    const avisos = hs.map((x) => ({ ...x, olvidado: L.servicioSinCerrar(x.entradas) })).filter((x) => x.olvidado); // (ya sin anuladas)
     avisosServicio.replaceChildren(...avisos.map((x) => h('button', { class: 'servicio-abierto olvidado aviso-dir', type: 'button', onclick: () => ir('expediente', { carpeta: x.carpeta, pestana: 'historial' }) },
       h('strong', {}, `⚠ ${x.carpeta.numero}: servicio sin cerrar`), ` desde el ${x.olvidado.entrada.FECHA} a las ${x.olvidado.entrada.HORA}. Toca para ponerle el fin.`)));
   }).catch(() => {});
   buscar.value = sessionStorage.getItem('busqueda') || '';
 
+  // Expedientes activos (⭐): salen arriba. Se guarda solo en este móvil.
+  let fijados = new Set((await kv.get('fijados')) || []);
   const pintar = () => {
     sessionStorage.setItem('busqueda', buscar.value);
     const q = sinAcentos(buscar.value).trim().split(/\s+/).filter(Boolean);
@@ -518,9 +526,15 @@ vistas.directorio = async () => {
       const t = sinAcentos(`${x.numero} ${x.edp} ${x.investigado} ${x.name}`);
       return q.every((p) => t.includes(p));
     });
-    lista.replaceChildren(...(filas.length ? filas.map((x) => h('li', { onclick: () => ir('expediente', { carpeta: x, pestana: 'historial' }) },
+    const fila = (x) => h('li', { class: fijados.has(x.id) ? 'fijado' : '', onclick: () => ir('expediente', { carpeta: x, pestana: 'historial' }) },
       h('span', { class: 'num' }, x.numero),
-      h('div', { class: 'crece' }, h('div', {}, x.investigado || (x.edp ? '(sin nombre)' : x.name)), h('div', { class: 'sub' }, x.edp)))) :
+      h('div', { class: 'crece' }, h('div', {}, x.investigado || (x.edp ? '(sin nombre)' : x.name)), h('div', { class: 'sub' }, x.edp)),
+      h('button', { class: 'estrella', type: 'button', 'aria-label': fijados.has(x.id) ? 'Quitar de activos' : 'Marcar como activo', title: fijados.has(x.id) ? 'Quitar de activos' : 'Marcar como activo',
+        onclick: (ev) => { ev.stopPropagation(); fijados.has(x.id) ? fijados.delete(x.id) : fijados.add(x.id); kv.set('fijados', [...fijados]); pintar(); } }, fijados.has(x.id) ? '⭐' : '☆'));
+    const arriba = filas.filter((x) => fijados.has(x.id)), resto = filas.filter((x) => !fijados.has(x.id));
+    lista.replaceChildren(...(filas.length ? [
+      ...(arriba.length ? [h('li', { class: 'cab-lista' }, '⭐ Activos'), ...arriba.map(fila), h('li', { class: 'cab-lista' }, 'Todos')] : []),
+      ...resto.map(fila)] :
       [h('li', { class: 'vacio' }, datos ? 'Ningún expediente coincide.' : 'Cargando…')]));
   };
   buscar.addEventListener('input', pintar);
@@ -610,7 +624,7 @@ vistas.expediente = async ({ carpeta, pestana = 'historial' }) => {
 
   async function pintar() {
     const v = ficha?.obj?.valores;
-    if (pestana === 'historial') return cuerpo.replaceChildren(...(await vistaHistorial(carpeta, v)));
+    if (pestana === 'historial') return cuerpo.replaceChildren(...(await vistaHistorial(carpeta, v, pintar)));
     if (pestana === 'pdf') return cuerpo.replaceChildren(vistaPdf(carpeta));
     if (!v) return cuerpo.replaceChildren(h('p', { class: 'vacio' }, enLinea() ? 'Cargando ficha…' : 'Esta ficha no está guardada en el móvil. Ábrela una vez con conexión.'));
     if (pestana === 'datos') cuerpo.replaceChildren(...[vistaDatos(v, (fotos) => rejillaFotos(carpeta, fotos), abrirPdf)].flat());
@@ -686,7 +700,7 @@ vistas.expediente = async ({ carpeta, pestana = 'historial' }) => {
   sincronizar(); // al abrir el expediente se reintenta lo pendiente
 };
 
-async function vistaHistorial(carpeta, valores) {
+async function vistaHistorial(carpeta, valores, pintarDeNuevo = () => {}) {
   const pend = (await pendientes.todos()).filter((p) => p.carpetaId === carpeta.id && p.tipo !== 'vehiculo').sort((a, b) => b.creado - a.creado);
   // Más recientes arriba; si coinciden fecha y hora, la añadida después va primero
   const hist = (Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []).map((e, i) => [e, i])
@@ -707,8 +721,10 @@ async function vistaHistorial(carpeta, valores) {
     L.tipoTrayecto(e) && L.limpiaTexto(e.TRAYECTO) ? h('span', { class: 'etiqueta-colab' }, '🏢 Trayecto (solo para facturar)') : null,
     L.tipoPausa(e) ? h('span', { class: 'etiqueta-colab' }, L.tipoPausa(e) === 'pausa' ? '⏸ Km en pausa (no se facturan)' : '▶ Km reanudados') : null,
     error ? h('p', { class: 'sub' }, error) : null);
-  // ¿Hay un servicio iniciado sin finalizar? (con lo de la ficha y lo pendiente de subir)
-  const todas = [...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)];
+  // ¿Hay un servicio iniciado sin finalizar? (con lo de la ficha y lo pendiente de subir; sin las entradas anuladas)
+  const todasBrutas = [...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)];
+  const anul = L.anulaciones(todasBrutas);
+  const todas = L.sinAnuladas(todasBrutas);
   const olvidado = L.servicioSinCerrar(todas);
   const abierto = olvidado ? null : L.servicioAbierto(todas);
   const out = [];
@@ -735,7 +751,7 @@ async function vistaHistorial(carpeta, valores) {
     return partes.join(' · ');
   };
   if (rd) out.push(h('div', { class: 'resumen-dia' }, h('strong', {}, 'Hoy: '), textoResumen(rd)));
-  const enRuta = L.trayectoAbierto([...(Array.isArray(valores?.HISTORIAL) ? valores.HISTORIAL : []), ...[...pend].reverse().map((p) => p.entrada)]);
+  const enRuta = L.trayectoAbierto(todas);
   // Km en pausa (tiempo muerto): mientras dure, se ofrece reanudar; si no, pausar (cuando se está de ruta o de servicio)
   const enPausa = L.pausaAbierta(todas);
   const botonPausa = () => h('button', { class: 'boton sec', type: 'button', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'pausa' }) }, '⏸ Pausar km');
@@ -758,7 +774,8 @@ async function vistaHistorial(carpeta, valores) {
     h('button', { class: 'boton', onclick: () => ir('nuevaEntrada', { carpeta }) }, '＋ Nueva entrada'),
     h('button', { class: 'boton grabar', onclick: () => ir('notaVoz', { carpeta }) }, '🎙 Nota de voz')),
   h('div', { class: 'botones servicio' },
-    h('button', { class: 'boton sec ancho', onclick: () => ir('vehiculo', { carpeta }) }, '🚗 Añadir vehículo')),
+    h('button', { class: 'boton sec marca-rapida', onclick: () => marcaRapida(carpeta, pintarDeNuevo) }, '⏱ Marca rápida'),
+    h('button', { class: 'boton sec', onclick: () => ir('vehiculo', { carpeta }) }, '🚗 Vehículo')),
   h('div', { class: 'botones servicio' },
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'salida' }) }, '🏢 Salida del despacho'),
     h('button', { class: 'boton sec', onclick: () => ir('nuevaEntrada', { carpeta, tipo: 'inicio' }) }, '▶ Inicio de servicio')),
@@ -803,7 +820,9 @@ async function vistaHistorial(carpeta, valores) {
     const btSig = h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Día siguiente', onclick: () => mover(1) }, '▶');
     selDia.addEventListener('change', filtrar);
     caja.addEventListener('input', filtrar);
-    out.push(h('div', { class: 'nav-dia historial-dia' }, btAnt, selDia, btSig), resumenSel, h('div', { class: 'fila-buscar' }, caja, cuenta));
+    out.push(h('div', { class: 'nav-dia historial-dia' }, btAnt, selDia, btSig,
+      h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Resumen del mes', title: 'Resumen del mes', onclick: () => ir('resumenMes', { carpeta, mes: (selDia.value || L.fechaES()).slice(3) }) }, '📊')),
+      resumenSel, h('div', { class: 'fila-buscar' }, caja, cuenta));
     setTimeout(filtrar, 0);
   }
   for (const p of pend) {
@@ -820,14 +839,32 @@ async function vistaHistorial(carpeta, valores) {
       const url = URL.createObjectURL(f.blob);
       return h('div', { class: 'mini', onclick: () => verFoto(url, f.pie) }, h('img', { src: url, alt: f.pie || f.nombre }));
     })));
+    // Marca rápida sin completar, y corregir lo pendiente (mientras no se esté subiendo ya)
+    if (p.marca && p.esperando) t.insertBefore(h('div', { class: 'etiqueta-marca' }, '⏱ Marca rápida · sin completar (no se sube hasta que la completes)'), t.children[1]);
+    if (p.fase !== 'registro' && !(p.audio && p.esperando && !p.marca)) {
+      t.append(h('div', { class: 'botones acciones-pend' },
+        h('button', { class: 'boton sec', type: 'button', onclick: () => ir('corregirPendiente', { carpeta, id: p.id }) }, p.marca && p.esperando ? '✏ Completar' : '✏ Corregir'),
+        p.marca && p.esperando ? h('button', { class: 'boton sec', type: 'button', onclick: async () => {
+          const q = await pendientes.get(p.id); if (!q) return;
+          await pendientes.guardar({ ...q, esperando: false, marca: false, entrada: { ...q.entrada, TEXTO: L.limpiaTexto(q.entrada.TEXTO) || 'Marca rápida.' } });
+          sincronizar(); pintarDeNuevo();
+        } }, 'Subir así') : null));
+    }
     tarjetas.push([t, { ...p.entrada, FOTOS: p.fotos.map((f) => ({ pie: f.pie })) }]);
     out.push(t);
   }
   for (const e of hist) {
     const t = tarjeta(e);
+    const anulada = anul.get(L.claveEntrada(e));
+    if (e.ANULA) t.classList.add('anulacion');
+    else if (anulada) {
+      t.classList.add('anulada');
+      t.append(h('div', { class: 'etiqueta-anulada' }, `🚫 Anulada el ${anulada.FECHA} a las ${anulada.HORA}` + (anulada.ANULA?.MOTIVO ? ` · ${anulada.ANULA.MOTIVO}` : '') + ' (no cuenta; el PC puede quitarla)'));
+    }
     if (e.AUDIO) t.append(etiquetaAudio('subido'), reproductorAudio(carpeta, e.AUDIO, pend));
     if (Array.isArray(e.FOTOS) && e.FOTOS.length) t.append(rejillaFotos(carpeta, e.FOTOS));
     if (Array.isArray(e.VIDEOS) && e.VIDEOS.length) t.append(...e.VIDEOS.map((v) => botonVideo(carpeta, v)));
+    if (!e.ANULA && !anulada) t.append(h('button', { class: 'enlace anular', type: 'button', onclick: () => anularEntrada(carpeta, e, pintarDeNuevo) }, 'Anular esta entrada'));
     tarjetas.push([t, e]);
     out.push(t);
   }
@@ -1802,6 +1839,184 @@ vistas.ajustes = async () => {
 };
 vistas.cambiarPin = () => pantallaPin({ cambiar: true });
 
+// ---------------------------------------------------------------- marca rápida (desde 1.30)
+// Un toque: guarda la hora de ese instante y, en cuanto la tiene, la posición GPS. No se sube hasta que la completes
+// (o pulses «Subir así»), para poder escribir luego con calma qué pasó.
+async function marcaRapida(carpeta, alTerminar = () => {}) {
+  const ahora = new Date();
+  const cacheFicha = await cache.get('ficha:' + carpeta.id);
+  const id = crypto.randomUUID();
+  await pendientes.guardar({
+    id, creado: Date.now(), fase: 'fotos', esperando: true, marca: true,
+    driveId: carpeta.driveId, carpetaId: carpeta.id, numero: carpeta.numero, investigado: carpeta.investigado,
+    fichaId: cacheFicha?.fichaId || null,
+    expNumero: String(cacheFicha?.obj?.valores?.EXP_NUMERO ?? '').trim() || null,
+    entrada: { FECHA: L.fechaES(ahora), HORA: L.horaES(ahora), LUGAR: '', TEXTO: '' },
+    fotos: [], videos: [],
+  });
+  navigator.vibrate?.(60);
+  aviso(`⏱ Marca guardada a las ${L.horaES(ahora)}. Complétala cuando puedas.`);
+  alTerminar();
+  try {
+    const u = await ubicacionActual();
+    const q = await pendientes.get(id);
+    if (q && !q.entrada.GPS) {
+      await pendientes.guardar({ ...q, entrada: { ...q.entrada, GPS: u.gps, LUGAR: q.entrada.LUGAR || u.texto || '' } });
+      alTerminar();
+    }
+  } catch { /* sin GPS: el lugar se escribe al completarla */ }
+}
+
+/** Aviso breve abajo de la pantalla */
+function aviso(texto) {
+  const t = h('div', { class: 'toast', role: 'status' }, texto);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+// ---------------------------------------------------------------- anular una entrada (desde 1.30)
+// No borra nada: añade una entrada que dice qué entrada anula y por qué. En el móvil se ve tachada y no cuenta.
+function anularEntrada(carpeta, e, alTerminar = () => {}) {
+  let motivo = 'Duplicada';
+  const otro = h('input', { placeholder: 'Escribe el motivo', hidden: true });
+  const opcion = (m) => h('label', { class: 'opcion' }, h('input', { type: 'radio', name: 'motivo-anular', checked: m === motivo, onchange: () => { motivo = m; otro.hidden = m !== 'Otro'; } }), ' ', m);
+  const cerrar = () => capa.remove();
+  const capa = h('div', { class: 'capa-dialogo', role: 'dialog' }, h('div', { class: 'dialogo tarjeta' },
+    h('h3', {}, 'Anular entrada'),
+    h('p', {}, `${e.FECHA} · ${e.HORA}`, h('br'), h('span', { class: 'sub' }, L.limpiaTexto(e.TEXTO).slice(0, 120) || (e.AUDIO ? 'Nota de voz' : '(sin texto)'))),
+    h('div', { class: 'eleccion-matricula' }, opcion('Duplicada'), opcion('Puesta por error'), opcion('Otro'), otro),
+    h('p', { class: 'sub' }, 'No se borra nada: se añade una nota que la anula. En el móvil se verá tachada y no contará (km, horas, resúmenes). Quitarla de la ficha se hace en el PC.'),
+    h('div', { class: 'botones' },
+      h('button', { class: 'boton peligro', type: 'button', onclick: async () => {
+        const m = motivo === 'Otro' ? otro.value.trim() : motivo;
+        const a = L.datosAnulacion(e, m);
+        const ahora = new Date();
+        const cacheFicha = await cache.get('ficha:' + carpeta.id);
+        await pendientes.guardar({
+          id: crypto.randomUUID(), creado: Date.now(), fase: 'fotos',
+          driveId: carpeta.driveId, carpetaId: carpeta.id, numero: carpeta.numero, investigado: carpeta.investigado,
+          fichaId: cacheFicha?.fichaId || null, expNumero: String(cacheFicha?.obj?.valores?.EXP_NUMERO ?? '').trim() || null,
+          entrada: { FECHA: L.fechaES(ahora), HORA: L.horaES(ahora), LUGAR: '', TEXTO: L.textoAnulacion(a), ANULA: a },
+          fotos: [], videos: [],
+        });
+        cerrar(); setTimeout(sincronizar, 300); alTerminar();
+      } }, 'Anular'),
+      h('button', { class: 'boton sec', type: 'button', onclick: cerrar }, 'Cancelar'))));
+  document.body.append(capa);
+}
+
+// ---------------------------------------------------------------- corregir una entrada pendiente (desde 1.30)
+// Mientras no se haya subido: fecha, hora, lugar, texto, km y fotos (quitar, cambiar el pie o añadir).
+vistas.corregirPendiente = async ({ carpeta, id }) => {
+  const p = await pendientes.get(id);
+  const main = pantalla(p?.marca && p?.esperando ? '⏱ Completar marca' : '✏ Corregir entrada', { atras: true });
+  if (!p || p.fase === 'registro') { estado(main, 'Esta entrada ya se ha subido a OneDrive: ya no se puede corregir desde el móvil (puedes anularla).', 'aviso'); return; }
+  const e = p.entrada;
+  const fecha = h('input', { value: e.FECHA, placeholder: 'dd/mm/aaaa', inputmode: 'numeric' });
+  const hora = h('input', { value: e.HORA, placeholder: 'hh:mm', inputmode: 'numeric' });
+  const lugar = h('input', { value: e.LUGAR || '', placeholder: 'Calle, número, población' });
+  const texto = h('textarea', { placeholder: 'Qué ha pasado…' }, '');
+  texto.value = e.TEXTO || '';
+  const conKm = !!(e.KM || e.TRAYECTO);
+  const km = h('input', { value: e.KM || '', inputmode: 'numeric', class: 'km' });
+  const fotos = p.fotos.map((f) => ({ ...f, url: f.blob ? URL.createObjectURL(f.blob) : null }));
+  const nuevas = [];
+  const rejilla = h('div', { class: 'rejilla grande' });
+  const pintarFotos = () => rejilla.replaceChildren(...[...fotos, ...nuevas].map((f) => h('div', {},
+    h('div', { class: 'mini' }, f.url ? h('img', { src: f.url, alt: '' }) : h('div', { class: 'sub' }, '☁ ya subida'),
+      h('button', { class: 'quitar', type: 'button', 'aria-label': 'Quitar foto', onclick: () => {
+        const l = fotos.includes(f) ? fotos : nuevas; l.splice(l.indexOf(f), 1); pintarFotos();
+      } }, '✕')),
+    h('input', { placeholder: 'Pie (opcional)', value: f.pie || '', oninput: (ev) => { f.pie = ev.target.value; } }))));
+  pintarFotos();
+  const camara = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
+  const galeria = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const añadir = (files) => { for (const file of files) nuevas.push({ nombre: L.nombreFotoMovil(new Date()).replace(/\.jpg$/, '.' + extension(file)), blob: file, pie: '', url: URL.createObjectURL(file) }); pintarFotos(); };
+  camara.addEventListener('change', () => { añadir(camara.files); camara.value = ''; });
+  galeria.addEventListener('change', () => { añadir(galeria.files); galeria.value = ''; });
+  const guardar = h('button', { class: 'boton ancho', type: 'button' }, p.marca && p.esperando ? 'Guardar y subir' : 'Guardar cambios');
+  guardar.onclick = async () => {
+    const F = fecha.value.trim(), H = hora.value.trim();
+    if (!L.esFechaES(F) || !/^\d{2}:\d{2}$/.test(H)) return estado(main, 'Revisa la fecha (dd/mm/aaaa) y la hora (hh:mm).', 'error');
+    const k = conKm ? L.limpiarKM(km.value) : { km: '' };
+    if (k.error) return estado(main, k.error, 'error');
+    if (!texto.value.trim() && !fotos.length && !nuevas.length && !p.audio && !k.km) return estado(main, 'Escribe una descripción o deja alguna foto.', 'error');
+    guardar.disabled = true;
+    for (const f of nuevas) f.sha256 = await L.huellaSha256(f.blob);
+    const q = await pendientes.get(id); // lo más reciente (la subida pudo avanzar con las fotos)
+    if (!q || q.fase === 'registro' || enCursoId === id) { guardar.disabled = false; return estado(main, q ? 'Se está subiendo ahora mismo: espera un momento y vuelve a intentarlo.' : 'Esta entrada ya no está pendiente.', 'aviso'); }
+    const porNombre = new Map(q.fotos.map((f) => [f.nombre, f]));
+    await pendientes.guardar({ ...q, esperando: q.marca ? false : q.esperando, marca: false, error: '',
+      entrada: { ...q.entrada, FECHA: F, HORA: H, LUGAR: lugar.value.trim(), TEXTO: texto.value.trim(), ...(conKm ? { KM: k.km } : {}) },
+      // las que quedan (con lo que ya se hubiera subido de ellas) y las nuevas
+      fotos: [...fotos.map((f) => ({ ...(porNombre.get(f.nombre) || f), pie: (f.pie || '').trim(), url: undefined })),
+        ...nuevas.map((f) => ({ nombre: f.nombre, blob: f.blob, pie: (f.pie || '').trim(), sha256: f.sha256 }))] });
+    antesDeSalir = null;
+    history.back();
+    setTimeout(sincronizar, 300);
+  };
+  const descartar = h('button', { class: 'enlace peligro-txt', type: 'button', onclick: async () => {
+    if (!confirm('¿Descartar esta entrada pendiente? Se quita del móvil y no se subirá. Lo que ya se hubiera subido a OneDrive (alguna foto) se queda allí: no se borra nada.')) return;
+    const q = await pendientes.get(id);
+    if (q && (q.fase === 'registro' || enCursoId === id)) return estado(main, 'Se está subiendo ahora mismo: ya no se puede descartar (puedes anularla cuando suba).', 'aviso');
+    await pendientes.quitar(id);
+    antesDeSalir = null;
+    history.back();
+  } }, '🗑 Descartar esta entrada pendiente');
+  antesDeSalir = () => confirm('¿Salir sin guardar los cambios?');
+  main.append(...[
+    p.marca && p.esperando ? h('p', { class: 'sub' }, `Marca hecha el ${e.FECHA} a las ${e.HORA}${e.GPS ? ' · GPS ' + e.GPS : ''}. Escribe qué pasó y pulsa «Guardar y subir».`) : null,
+    h('div', { class: 'fila2' }, h('div', {}, h('label', {}, 'Fecha'), fecha), h('div', {}, h('label', {}, 'Hora'), hora)),
+    h('label', {}, 'Lugar'), lugar,
+    p.audio ? h('p', { class: 'sub' }, '🎙 Lleva una nota de voz (se transcribe en el PC).') : null,
+    h('label', {}, p.audio ? 'Texto (opcional)' : 'Descripción'), texto,
+    conKm ? [h('label', {}, 'Km del coche'), km] : null,
+    h('label', {}, 'Fotos'),
+    h('div', { class: 'botones' },
+      h('button', { class: 'boton sec', type: 'button', onclick: () => camara.click() }, '📷 Cámara'),
+      h('button', { class: 'boton sec', type: 'button', onclick: () => galeria.click() }, '🖼 Galería')),
+    camara, galeria, rejilla, h('p'),
+    (p.fotos || []).some((f) => f.ruta) ? h('p', { class: 'sub' }, 'Las fotos marcadas «☁ ya subida» ya están en OneDrive: si las quitas, no saldrán en la entrada, pero el archivo se queda allí.') : null,
+    guardar, h('p'), descartar].flat().filter(Boolean));
+  setTimeout(() => (p.marca && p.esperando ? texto : null)?.focus(), 50);
+};
+
+// ---------------------------------------------------------------- resumen del mes (desde 1.30)
+vistas.resumenMes = async ({ carpeta, mes }) => {
+  const main = pantalla(`📊 ${carpeta.numero} · resumen del mes`, { atras: true });
+  const ficha = await cache.get('ficha:' + carpeta.id);
+  const pend = (await pendientes.todos()).filter((p) => p.carpetaId === carpeta.id && p.tipo !== 'vehiculo').sort((a, b) => a.creado - b.creado);
+  const entradas = [...(Array.isArray(ficha?.obj?.valores?.HISTORIAL) ? ficha.obj.valores.HISTORIAL : []), ...pend.map((p) => ({ ...p.entrada, FOTOS: p.fotos || [] }))];
+  const meses = L.mesesConEntradas(entradas);
+  if (!meses.length) { main.append(h('p', { class: 'vacio' }, 'No hay entradas en el historial.')); return; }
+  const m = meses.includes(mes) ? mes : meses[0];
+  const i = meses.indexOf(m);
+  const nombreMes = (x) => { const [mm, aa] = x.split('/').map(Number); const t = new Date(aa, mm - 1, 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }); return t[0].toUpperCase() + t.slice(1); };
+  main.append(h('div', { class: 'nav-dia' },
+    h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Mes anterior', disabled: i >= meses.length - 1, onclick: () => ir('resumenMes', { carpeta, mes: meses[i + 1] }, { reemplazar: true }) }, '◀'),
+    h('select', { class: 'sel-dia', onchange: (ev) => ir('resumenMes', { carpeta, mes: ev.target.value }, { reemplazar: true }) }, meses.map((x) => h('option', { value: x, selected: x === m }, nombreMes(x)))),
+    h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Mes siguiente', disabled: i <= 0, onclick: () => ir('resumenMes', { carpeta, mes: meses[i - 1] }, { reemplazar: true }) }, '▶')));
+  const r = L.resumenMes(entradas, m);
+  main.append(h('section', { class: 'tarjeta total-dia' }, h('h3', {}, nombreMes(m)),
+    h('p', {}, `📅 ${r.diasTrabajados} ${r.diasTrabajados === 1 ? 'día' : 'días'} con entradas`),
+    h('p', {}, `⏱ ${L.duracionHM(r.minutos)} de servicio`),
+    r.conKm ? h('p', {}, `🚗 ${L.formatoKM(r.km)}\u00a0km facturables`) : h('p', { class: 'sub' }, '🚗 Sin km anotados'),
+    h('p', {}, `${r.entradas} ${r.entradas === 1 ? 'entrada' : 'entradas'} · ${r.fotos} ${r.fotos === 1 ? 'foto' : 'fotos'}`)));
+  for (const { fecha, rd } of [...r.dias].reverse()) {
+    const [d, mm, a] = fecha.split('/').map(Number);
+    const partes = [];
+    if (rd.tramos.length) partes.push('▶ ' + rd.tramos.map(([x, y]) => `${x}–${y}`).join(', ') + ` (${L.duracionHM(rd.minutos)})`);
+    if (rd.viaje) partes.push(`🧳 viaje ${rd.viaje.desde}${rd.viaje.hasta ? '–' + rd.viaje.hasta : ' (en curso)'}`);
+    if (rd.kmFacturables != null) partes.push(`🚗 ${L.formatoKM(rd.kmFacturables)}\u00a0km`);
+    if (rd.kmPausas) partes.push(`⏸ −${L.formatoKM(rd.kmPausas)}\u00a0km`);
+    partes.push(`${rd.entradas} ${rd.entradas === 1 ? 'entrada' : 'entradas'}`);
+    main.append(h('button', { class: 'tarjeta fila-dia', type: 'button', onclick: () => ir('expediente', { carpeta, pestana: 'historial' }) },
+      h('div', {}, h('strong', {}, new Date(a, mm - 1, d).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })), ' · ', fecha),
+      h('div', { class: 'sub' }, partes.join(' · '))));
+  }
+  main.append(h('p', { class: 'sub' }, 'Con lo guardado en el móvil y lo pendiente de subir. Las entradas anuladas no cuentan. Los km de un viaje de varios días se cuentan el día de la llegada.'));
+};
+
 // ---------------------------------------------------------------- vehículos de la ficha (desde 1.25)
 // El móvil edita «Vehículos» de la ficha directamente (no el historial). Cada cambio se guarda en el móvil
 // y se sube como los demás: solo se tocan los campos cambiados; si el PC cambió el mismo, manda el PC.
@@ -1942,7 +2157,7 @@ async function historialesGuardados() {
     }
     out.get(p.carpetaId).entradas.push({ ...p.entrada, FOTOS: p.fotos || [] });
   }
-  return [...out.values()];
+  return [...out.values()].map((x) => ({ ...x, entradas: L.sinAnuladas(x.entradas) })); // lo anulado no cuenta
 }
 
 // ---------------------------------------------------------------- Mi día

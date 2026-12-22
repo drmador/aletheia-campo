@@ -829,6 +829,55 @@ with sync_playwright() as pw:
     pag.locator('.resumen-dia', has_text='en pausa 30').wait_for(timeout=15000)
     print('Pausa de km:', pag.locator('.resumen-dia').first.inner_text())
 
+    # --- Marca rápida: un toque guarda hora y GPS; no se sube hasta completarla ---
+    def entrada_con(cond):
+        for _ in range(160):
+            x = next((y for y in json.loads(archivos[json_ruta])['valores']['HISTORIAL'] if cond(y)), None)
+            if x: return x
+            pag.wait_for_timeout(250)
+        raise AssertionError('no llegó la entrada')
+    antes_marca = datetime.now()
+    pag.get_by_role('button', name='⏱ Marca rápida').click()
+    pag.get_by_text('Marca guardada a las', exact=False).wait_for()
+    pag.get_by_text('Marca rápida · sin completar', exact=False).wait_for()
+    pag.wait_for_timeout(1500)
+    n_hist = len(json.loads(archivos[json_ruta])['valores']['HISTORIAL'])
+    pag.wait_for_timeout(1500)
+    assert len(json.loads(archivos[json_ruta])['valores']['HISTORIAL']) == n_hist, 'la marca no se sube sin completar'
+    foto('34d-marca-rapida.png')
+    pag.get_by_role('button', name='✏ Completar').first.click()
+    pag.locator('header h1', has_text='Completar marca').wait_for()
+    pag.locator('textarea').fill('Sale del portal (inventado).')
+    pag.get_by_role('button', name='Guardar y subir').click()
+    mk = entrada_con(lambda y: y.get('TEXTO') == 'Sale del portal (inventado).')
+    assert mk['HORA'] in (antes_marca.strftime('%H:%M'), (antes_marca + timedelta(minutes=1)).strftime('%H:%M')) and mk.get('GPS'), mk
+    # «Subir así»
+    pag.get_by_role('button', name='⏱ Marca rápida').click()
+    pag.get_by_role('button', name='Subir así').first.click()
+    entrada_con(lambda y: y.get('TEXTO') == 'Marca rápida.')
+
+    # --- Anular una entrada (no se borra: se añade la anulación y se ve tachada) ---
+    pag.get_by_label('Actualizar').click()
+    tarj = pag.locator('article.entrada', has_text='Sale del portal (inventado).').first
+    tarj.wait_for(timeout=15000)
+    tarj.get_by_role('button', name='Anular esta entrada').click()
+    pag.get_by_text('Puesta por error').click()
+    pag.locator('.dialogo').get_by_role('button', name='Anular').click()
+    an = entrada_con(lambda y: (y.get('ANULA') or {}).get('MOTIVO') == 'Puesta por error')
+    assert an['ANULA']['FECHA'] == mk['FECHA'] and an['ANULA']['HORA'] == mk['HORA'] and an['ANULA']['TEXTO'] == 'Sale del portal (inventado).', an
+    assert any(y.get('TEXTO') == 'Sale del portal (inventado).' for y in json.loads(archivos[json_ruta])['valores']['HISTORIAL']), 'la anulada sigue en la ficha'
+    pag.get_by_label('Actualizar').click()
+    pag.locator('article.entrada.anulada', has_text='Sale del portal (inventado).').wait_for(timeout=15000)
+    foto('34e-entrada-anulada.png')
+
+    # --- Resumen del mes ---
+    pag.get_by_label('Resumen del mes').click()
+    pag.locator('header h1', has_text='resumen del mes').wait_for()
+    pag.get_by_text('de servicio', exact=False).first.wait_for()
+    foto('34f-resumen-mes.png')
+    pag.get_by_label('Atrás').click()
+    pag.locator('header h1', has_text='0440').wait_for()
+
     # --- Servicio sin cerrar (0441: inicio de hace 2 días sin fin) ---
     hace2 = datetime.now() - timedelta(days=2)
     r41 = f'{E}/0441 - EDP0151 - Bruno Inventado/Información 0441.json'
@@ -850,6 +899,12 @@ with sync_playwright() as pw:
     pag.get_by_label('Atrás').click()
     pag.get_by_text('0441: servicio sin cerrar').wait_for()
     foto('36-aviso-directorio.png')
+
+    # --- Expedientes activos (⭐ arriba) ---
+    pag.locator('.lista li', has_text='0441').get_by_role('button', name='Marcar como activo').click()
+    pag.get_by_text('⭐ Activos').wait_for()
+    assert '0441' in pag.locator('.lista li').nth(1).inner_text(), pag.locator('.lista li').nth(1).inner_text()
+    foto('36b-activos.png')
 
     # --- Mi día ---
     pag.get_by_label('Mi día').click()

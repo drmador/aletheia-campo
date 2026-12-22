@@ -259,3 +259,11 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - «🧭 Cómo llegar» va a las coordenadas del enlace si las lleva (enlaces largos); con los enlaces cortos (maps.app.goo.gl) abre el mismo sitio y allí pulsas «Indicaciones».
 - Si la dirección se cambió después de pegar el enlace, se usa igual y sale «⚠ la dirección cambió después de poner el enlace» (como el «Enlace ⚠» del PC).
 - Sin enlace, se busca por el texto de la dirección, como antes. Trabajos y propiedades no tienen enlace propio: se buscan por el texto.
+
+## Novedades 1.30
+
+- **⏱ Marca rápida:** un toque guarda la hora de ese instante y la posición GPS, sin escribir nada. Queda en el historial como «Marca rápida · sin completar» y **no se sube** hasta que pulses **✏ Completar** (escribes qué pasó, añades fotos) o **Subir así**.
+- **✏ Corregir lo pendiente:** mientras una entrada no se ha subido, puedes corregir fecha, hora, lugar, texto, km y fotos (quitar, cambiar el pie o añadir), o descartarla. Lo ya subido a OneDrive no se toca desde el móvil.
+- **Anular esta entrada:** en las entradas ya subidas. No borra nada: añade una nota «Anula la entrada del … Motivo: …». En el móvil se ve tachada y no cuenta en km, horas ni resúmenes; quitarla de la ficha se hace en el PC.
+- **⭐ Expedientes activos:** toca la estrella de un expediente en la lista y saldrá arriba, en «⭐ Activos». Solo se guarda en este móvil.
+- **📊 Resumen del mes:** botón junto al selector de día del historial. Días con entradas, horas de servicio, km facturables (con viajes y pausas) y entradas y fotos, mes a mes (◀ ▶).

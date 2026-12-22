@@ -784,4 +784,25 @@ await prueba('enlace de Google Maps pegado en el PC para cada dirección (DIRECC
   assert.equal(L.coordsDeEnlace('https://maps.google.com/?q=42.1,-8.5'), '42.1,-8.5');
 });
 
+await prueba('anular entradas (sin borrar) y resumen del mes', () => {
+  const e = (FECHA, HORA, TEXTO, KM, extra = {}) => ({ FECHA, HORA, LUGAR: '', TEXTO, FOTOS: [], ...(KM ? { KM } : {}), ...extra });
+  const ini = e('01/12/2026', '08:00', 'Se inicia servicio.', '1000');
+  const dup = e('01/12/2026', '08:00', 'Se inicia servicio.', '1500'); // duplicada con km mal puestos
+  const fin = e('01/12/2026', '14:00', 'Finaliza servicio.', '1100');
+  const a = L.datosAnulacion(dup, 'Duplicada');
+  assert.equal(a.CLAVE, L.claveEntrada(dup));
+  const anula = e('02/12/2026', '09:00', L.textoAnulacion(a), '', { ANULA: a });
+  assert.equal(anula.TEXTO, 'Anula la entrada del 01/12/2026 a las 08:00 («Se inicia servicio.»). Motivo: Duplicada.');
+  const n = L.normalizarEntrada(anula);
+  assert.deepEqual(n.ANULA, a); assert.equal(n.ordenador, 'Móvil');
+  const todas = [ini, dup, fin, anula];
+  assert.deepEqual(L.sinAnuladas(todas), [ini, fin]);
+  assert.equal(L.resumenDia(L.sinAnuladas(todas), '01/12/2026').kmFacturables, 100); // sin anular saldría 500
+  // resumen del mes
+  const mes = [ini, fin, e('03/12/2026', '09:00', 'Se inicia servicio.', '1100'), e('03/12/2026', '12:30', 'Finaliza servicio.', '1160'), e('15/11/2026', '10:00', 'Otro mes.'), dup, anula];
+  const r = L.resumenMes(mes, '12/2026');
+  assert.deepEqual([r.diasTrabajados, r.minutos, r.km, r.entradas], [2, 6 * 60 + 3 * 60 + 30, 160, 4]);
+  assert.deepEqual(L.mesesConEntradas(mes), ['12/2026', '11/2026']);
+});
+
 console.log(`\n${ok} pruebas superadas.`);

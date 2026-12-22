@@ -114,7 +114,11 @@ export function normalizarEntrada(e) {
   // Vehículo identificado en campo: el PC lo puede pasar a «Vehículos» de la ficha
   const veh = datosVehiculo(e.VEHICULO);
   if (veh) out.VEHICULO = veh;
-  if (out.AUDIO || out.KM || out.TRAYECTO || out.VEHICULO) out.ordenador = 'Móvil';
+  // Anulación de otra entrada (no se borra nada: el PC decide quitarla)
+  if (e.ANULA && typeof e.ANULA === 'object' && limpiaTexto(e.ANULA.CLAVE)) {
+    out.ANULA = { CLAVE: limpiaTexto(e.ANULA.CLAVE), FECHA: limpiaTexto(e.ANULA.FECHA), HORA: limpiaTexto(e.ANULA.HORA), TEXTO: limpiaTexto(e.ANULA.TEXTO), ...(limpiaTexto(e.ANULA.MOTIVO) ? { MOTIVO: limpiaTexto(e.ANULA.MOTIVO) } : {}) };
+  }
+  if (out.AUDIO || out.KM || out.TRAYECTO || out.VEHICULO || out.ANULA) out.ordenador = 'Móvil';
   return out;
 }
 
@@ -1201,4 +1205,48 @@ export function cambiarVehiculosBytes(bytes, op, plantilla = []) {
   let nuevo = reemplazarEnValoresTexto(t, obj, estilo, 'DETALLE_VEHICULOS', r.lista);
   if (estilo.bom) nuevo = '﻿' + nuevo;
   return { bytes: new TextEncoder().encode(nuevo), ...r };
+}
+
+
+// ---------- Anular una entrada (desde 1.30) ----------
+// No se borra nada: se añade una entrada nueva con ANULA = { CLAVE, FECHA, HORA, TEXTO, MOTIVO } que identifica
+// la anulada. La app la enseña tachada y no la cuenta (km, servicio, resúmenes); el PC puede quitarla.
+export function datosAnulacion(e, motivo = '') {
+  const t = limpiaTexto(e?.TEXTO).replace(/\s+/g, ' ');
+  return { CLAVE: claveEntrada(e), FECHA: limpiaTexto(e?.FECHA), HORA: limpiaTexto(e?.HORA), TEXTO: t.length > 80 ? t.slice(0, 79) + '…' : t, ...(limpiaTexto(motivo) ? { MOTIVO: limpiaTexto(motivo) } : {}) };
+}
+export function textoAnulacion(a) {
+  const que = a.TEXTO ? ` («${a.TEXTO}»)` : '';
+  return `Anula la entrada del ${a.FECHA} a las ${a.HORA}${que}.` + (a.MOTIVO ? ` Motivo: ${a.MOTIVO}.` : '');
+}
+/** Mapa CLAVE → entrada que la anula. */
+export function anulaciones(entradas) {
+  const m = new Map();
+  for (const e of entradas || []) if (e?.ANULA && limpiaTexto(e.ANULA.CLAVE)) m.set(limpiaTexto(e.ANULA.CLAVE), e);
+  return m;
+}
+/** Sin las entradas anuladas ni las propias anulaciones (para contar km, servicios y resúmenes). */
+export function sinAnuladas(entradas) {
+  const m = anulaciones(entradas);
+  return (entradas || []).filter((e) => e && !e.ANULA && !m.has(claveEntrada(e)));
+}
+
+// ---------- Resumen de un mes (desde 1.30) ----------
+/** mes = 'MM/AAAA'. Devuelve { dias: [{ fecha, rd }], diasTrabajados, minutos, km, conKm, entradas, fotos } (ya sin anuladas). */
+export function resumenMes(entradas, mes) {
+  const limpias = sinAnuladas(entradas);
+  const fechas = [...new Set(limpias.map((e) => limpiaTexto(e.FECHA)).filter((f) => esFechaES(f) && f.slice(3) === mes))]
+    .sort((a, b) => numFecha(a) - numFecha(b));
+  const dias = fechas.map((fecha) => ({ fecha, rd: resumenDia(limpias, fecha) })).filter((d) => d.rd);
+  const t = { dias, diasTrabajados: dias.length, minutos: 0, km: 0, conKm: false, entradas: 0, fotos: 0 };
+  for (const { rd } of dias) {
+    t.minutos += rd.minutos || 0; t.entradas += rd.entradas || 0; t.fotos += rd.fotos || 0;
+    if (rd.kmFacturables != null) { t.km += rd.kmFacturables; t.conKm = true; }
+  }
+  return t;
+}
+/** Meses ('MM/AAAA') con entradas, del más reciente al más antiguo. */
+export function mesesConEntradas(entradas) {
+  const ms = new Set((entradas || []).map((e) => limpiaTexto(e?.FECHA)).filter(esFechaES).map((f) => f.slice(3)));
+  return [...ms].sort((a, b) => numFecha('01/' + b) - numFecha('01/' + a));
 }
