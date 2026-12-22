@@ -854,7 +854,7 @@ with sync_playwright() as pw:
     # «Subir así»
     pag.get_by_role('button', name='⏱ Marca rápida').click()
     pag.get_by_role('button', name='Subir así').first.click()
-    entrada_con(lambda y: y.get('TEXTO') == 'Marca rápida.')
+    entrada_con(lambda y: re.fullmatch(r'Marca rápida \(\d\d:\d\d:\d\d\)\.', y.get('TEXTO') or ''))
 
     # --- Anular una entrada (no se borra: se añade la anulación y se ve tachada) ---
     pag.get_by_label('Actualizar').click()
@@ -1057,6 +1057,43 @@ with sync_playwright() as pw:
     pag.locator('header h1', has_text='0440').wait_for()
     pag.get_by_text('Hay una versión nueva (9.9.9).').wait_for()
     foto('30-aviso-version.png')
+    pag.get_by_label('Atrás').click()
+    pag.get_by_text('↩ Último:').wait_for()
+
+    # --- Atajo del icono «⏱ Marca rápida» (y la marca sigue esperando aunque se vuelva a abrir la app) ---
+    n_hist = len(json.loads(archivos[json_ruta])['valores']['HISTORIAL'])
+    pag.goto('http://127.0.0.1:8765/?accion=marca')
+    for d in '1357': pag.locator('.capa-bloqueo .teclado button', has_text=d).click()
+    pag.locator('.capa-bloqueo .teclado button', has_text='✓').click()
+    pag.locator('header h1', has_text='0440').wait_for(timeout=15000)
+    pag.get_by_text('Marca rápida · sin completar', exact=False).first.wait_for()
+    pag.goto('http://127.0.0.1:8765/')  # se vuelve a abrir la app: la marca no se suelta
+    for d in '1357': pag.locator('.capa-bloqueo .teclado button', has_text=d).click()
+    pag.locator('.capa-bloqueo .teclado button', has_text='✓').click()
+    pag.get_by_text('↩ Último:').wait_for(timeout=15000)
+    pag.wait_for_timeout(3000)
+    assert len(json.loads(archivos[json_ruta])['valores']['HISTORIAL']) == n_hist, 'una marca sin completar no se sube'
+    # --- Aviso de entradas atascadas (más de 3 h sin subirse) ---
+    pag.evaluate('''() => new Promise((ok) => { const r = indexedDB.open('aletheia-campo'); r.onsuccess = () => {
+      const t = r.result.transaction('pendientes', 'readwrite'), st = t.objectStore('pendientes');
+      st.getAll().onsuccess = (ev) => { for (const p of ev.target.result) if (p.marca) st.put({ ...p, creado: Date.now() - 5 * 3600000 }); };
+      t.oncomplete = () => ok(); }; })''')
+    pag.reload()
+    for d in '1357': pag.locator('.capa-bloqueo .teclado button', has_text=d).click()
+    pag.locator('.capa-bloqueo .teclado button', has_text='✓').click()
+    pag.get_by_text('Una entrada lleva más de 3 h sin subirse').wait_for(timeout=15000)
+    assert 'marca rápida sin completar' in pag.locator('.aviso-atascadas').inner_text()
+    foto('30b-atascadas.png')
+    pag.get_by_role('button', name='Ver la primera').click()
+    pag.locator('header h1', has_text='0440').wait_for()
+    pag.locator('.barra-pendientes .aviso-atascadas').wait_for(timeout=10000)
+    pag.get_by_role('button', name='Subir así').first.click()
+    for _ in range(80):
+        if len(json.loads(archivos[json_ruta])['valores']['HISTORIAL']) == n_hist + 1: break
+        pag.wait_for_timeout(250)
+    hh = json.loads(archivos[json_ruta])['valores']['HISTORIAL']
+    pend = pag.evaluate('''() => new Promise((ok) => { const r = indexedDB.open('aletheia-campo'); r.onsuccess = () => { const q = r.result.transaction('pendientes').objectStore('pendientes').getAll(); q.onsuccess = () => ok(q.result.map((p) => [p.marca, p.esperando, p.error, p.fase, JSON.stringify(p.entrada)])); }; })''')
+    assert len(hh) == n_hist + 1, (len(hh), n_hist, [x.get('TEXTO') for x in hh[-3:]], pend)
     pag.get_by_label('Atrás').click()
     pag.get_by_text('↩ Último:').wait_for()
 

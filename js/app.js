@@ -10,13 +10,13 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.30.1';
+const VERSION_APP = '1.31.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
 let desbloqueada = false;
 // Atajo del icono (mantener pulsado): ./?accion=nota|entrada|inicio|fin → en el último expediente
-const ACCIONES = { nota: ['notaVoz', {}], entrada: ['nuevaEntrada', {}], inicio: ['nuevaEntrada', { tipo: 'inicio' }], fin: ['nuevaEntrada', { tipo: 'fin' }] };
+const ACCIONES = { nota: ['notaVoz', {}], entrada: ['nuevaEntrada', {}], inicio: ['nuevaEntrada', { tipo: 'inicio' }], fin: ['nuevaEntrada', { tipo: 'fin' }], marca: ['expediente', { pestana: 'historial' }] };
 let accionPendiente = new URLSearchParams(location.search).get('accion');
 if (accionPendiente) history.replaceState(null, '', location.pathname);
 let ocultaDesde = 0;
@@ -348,7 +348,8 @@ async function trasDesbloquear() {
   comprobarVersion(true);
   limpiarFichasViejas().catch(() => {});
   // Notas de voz que se quedaron «en edición» (p. ej. Android cerró la app en la cámara): ya se pueden subir
-  for (const p of await pendientes.todos()) if (p.esperando) await pendientes.guardar({ ...p, esperando: false });
+  // (las marcas rápidas sin completar siguen esperando: solo suben al completarlas o con «Subir así»)
+  for (const p of await pendientes.todos()) if (p.esperando && !p.marca) await pendientes.guardar({ ...p, esperando: false });
   const raiz = await kv.get('raiz');
   // Si se entró por un atajo del icono: directo al último expediente y a la acción
   // («atrás» lleva al expediente y luego a la lista, sin dibujar nada por medio)
@@ -356,6 +357,12 @@ async function trasDesbloquear() {
   accionPendiente = null;
   const ultimo = accion ? await kv.get('ultimoExpediente') : null;
   if (raiz && accion && ultimo) {
+    if (accion === ACCIONES.marca) { // ⏱ Marca rápida: se guarda la hora de este instante y se abre el expediente
+      await marcaRapida(ultimo);
+      history.replaceState({ vista: 'directorio', args: {} }, '');
+      ir('expediente', { carpeta: ultimo, pestana: 'historial' });
+      return sincronizar();
+    }
     history.replaceState({ vista: 'directorio', args: {} }, '');
     history.pushState({ vista: 'expediente', args: { carpeta: ultimo } }, '');
     ir(accion[0], { carpeta: ultimo, ...accion[1] });
@@ -507,7 +514,13 @@ vistas.directorio = async () => {
   if (ultimo) main.append(h('button', { class: 'boton sec ancho ultimo-exp', onclick: () => ir('expediente', { carpeta: ultimo }) },
     '↩ Último: ', h('strong', {}, ultimo.numero), ' · ', ultimo.investigado || ultimo.edp || ultimo.name));
   const lista = h('ul', { class: 'lista' });
-  main.append(avisosServicio, buscar, lista);
+  const avisoAtasco = h('div');
+  main.append(avisoAtasco, avisosServicio, buscar, lista);
+  atascadas().then((l) => {
+    const c = cajaAtascadas(l, { conExpediente: true });
+    avisoAtasco.replaceChildren(...(c ? [c, h('div', { class: 'botones' }, h('button', { class: 'boton sec', type: 'button', onclick: () => { sincronizar(); estado(main, enLinea() ? 'Reintentando…' : 'Sin conexión: se subirán solas cuando vuelva la cobertura.', 'aviso'); } }, 'Reintentar ahora'),
+      h('button', { class: 'boton sec', type: 'button', onclick: () => ir('expediente', { carpeta: (datos?.lista || []).find((x) => x.id === l[0].p.carpetaId) || { id: l[0].p.carpetaId, driveId: l[0].p.driveId, numero: l[0].p.numero, investigado: l[0].p.investigado, name: l[0].p.numero }, pestana: 'historial' }) }, 'Ver la primera'))] : []));
+  }).catch(() => {});
   let datos = (await cache.get('directorio')) || null;
   // ¿Algún servicio iniciado y sin cerrar desde hace más de 10 h? (con las fichas guardadas y lo pendiente)
   historialesGuardados().then((hs) => {
@@ -608,7 +621,8 @@ vistas.expediente = async ({ carpeta, pestana = 'historial' }) => {
           for (const p of esperandoWifi) await pendientes.guardar({ ...p, conDatos: true });
           sincronizar(); setTimeout(pintarBarra, 200);
         } }, 'Subir ahora con datos')) : null,
-      conError ? h('div', { class: 'ultimo' }, 'Último aviso: ' + conError.error) : null].filter(Boolean));
+      conError ? h('div', { class: 'ultimo' }, 'Último aviso: ' + conError.error) : null,
+      cajaAtascadas(await atascadas(carpeta.id))].filter(Boolean));
   };
   pintarBarra();
   const intervaloBarra = setInterval(() => { if (!document.body.contains(barraPend)) clearInterval(intervaloBarra); else pintarBarra(); }, 3000);
@@ -846,7 +860,8 @@ async function vistaHistorial(carpeta, valores, pintarDeNuevo = () => {}) {
         h('button', { class: 'boton sec', type: 'button', onclick: () => ir('corregirPendiente', { carpeta, id: p.id }) }, p.marca && p.esperando ? '✏ Completar' : '✏ Corregir'),
         p.marca && p.esperando ? h('button', { class: 'boton sec', type: 'button', onclick: async () => {
           const q = await pendientes.get(p.id); if (!q) return;
-          await pendientes.guardar({ ...q, esperando: false, marca: false, entrada: { ...q.entrada, TEXTO: L.limpiaTexto(q.entrada.TEXTO) || 'Marca rápida.' } });
+          // con los segundos: dos marcas del mismo minuto no se confunden (una no se toma por la otra)
+          await pendientes.guardar({ ...q, esperando: false, marca: false, entrada: { ...q.entrada, TEXTO: L.limpiaTexto(q.entrada.TEXTO) || `Marca rápida (${q.horaExacta || q.entrada.HORA}).` } });
           sincronizar(); pintarDeNuevo();
         } }, 'Subir así') : null));
     }
@@ -1839,6 +1854,35 @@ vistas.ajustes = async () => {
 };
 vistas.cambiarPin = () => pantallaPin({ cambiar: true });
 
+// ---------------------------------------------------------------- entradas atascadas (desde 1.31)
+// Lo que lleva más de HORAS_ATASCO sin subirse, con el motivo, para que no pase desapercibido.
+const HORAS_ATASCO = 3;
+async function atascadas(carpetaId = null) {
+  const limite = Date.now() - HORAS_ATASCO * 3600000;
+  const wifi = await hayWifi();
+  return (await pendientes.todos()).filter((p) => (!carpetaId || p.carpetaId === carpetaId) && p.creado < limite).sort((a, b) => a.creado - b.creado).map((p) => {
+    const que = p.tipo === 'vehiculo' ? `vehículo ${p.cambios?.MATRICULA || p.base?.MATRICULA || ''}`.trim()
+      : `${p.entrada?.FECHA} ${p.entrada?.HORA}` + (p.entrada?.TEXTO ? ` («${L.limpiaTexto(p.entrada.TEXTO).slice(0, 40)}${L.limpiaTexto(p.entrada.TEXTO).length > 40 ? '…' : ''}»)` : '');
+    const motivo = p.conflicto ? 'el vehículo cambió en el PC: decide en la pestaña Vehículos'
+      : p.marca && p.esperando ? 'marca rápida sin completar'
+      : p.audio && p.esperando ? 'nota de voz sin terminar («Listo»)'
+      : tieneVideoSinSubir(p) && !p.conDatos && !wifi ? 'el vídeo espera al Wi-Fi'
+      : p.error ? 'error al subir: ' + p.error
+      : !enLinea() ? 'sin conexión' : 'aún no se ha podido subir';
+    return { p, que, motivo, horas: Math.floor((Date.now() - p.creado) / 3600000) };
+  });
+}
+function cajaAtascadas(lista, { conExpediente = false } = {}) {
+  if (!lista.length) return null;
+  const n = lista.length;
+  return h('div', { class: 'aviso-atascadas', role: 'alert' },
+    h('strong', {}, `⚠ ${n === 1 ? 'Una entrada lleva' : n + ' entradas llevan'} más de ${HORAS_ATASCO} h sin subirse`),
+    h('ul', {}, lista.slice(0, 6).map((x) => h('li', {},
+      conExpediente ? h('strong', {}, x.p.numero + ': ') : null, `${x.que} · hace ${x.horas >= 48 ? Math.floor(x.horas / 24) + ' días' : x.horas + ' h'} · `, h('em', {}, x.motivo)))),
+    n > 6 ? h('div', { class: 'sub' }, `…y ${n - 6} más.`) : null,
+    h('div', { class: 'sub' }, 'Siguen guardadas en el móvil: no se pierden. No cierres sesión hasta que suban.'));
+}
+
 // ---------------------------------------------------------------- marca rápida (desde 1.30)
 // Un toque: guarda la hora de ese instante y, en cuanto la tiene, la posición GPS. No se sube hasta que la completes
 // (o pulses «Subir así»), para poder escribir luego con calma qué pasó.
@@ -1852,6 +1896,7 @@ async function marcaRapida(carpeta, alTerminar = () => {}) {
     fichaId: cacheFicha?.fichaId || null,
     expNumero: String(cacheFicha?.obj?.valores?.EXP_NUMERO ?? '').trim() || null,
     entrada: { FECHA: L.fechaES(ahora), HORA: L.horaES(ahora), LUGAR: '', TEXTO: '' },
+    horaExacta: L.horaSegES(ahora),
     fotos: [], videos: [],
   });
   navigator.vibrate?.(60);

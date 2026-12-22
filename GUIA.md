@@ -267,3 +267,9 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - **Anular esta entrada:** en las entradas ya subidas. No borra nada: añade una nota «Anula la entrada del … Motivo: …». En el móvil se ve tachada y no cuenta en km, horas ni resúmenes; quitarla de la ficha se hace en el PC.
 - **⭐ Expedientes activos:** toca la estrella de un expediente en la lista y saldrá arriba, en «⭐ Activos». Solo se guarda en este móvil.
 - **📊 Resumen del mes:** botón junto al selector de día del historial. Días con entradas, horas de servicio, km facturables (con viajes y pausas) y entradas y fotos, mes a mes (◀ ▶).
+
+## Novedades 1.31
+
+- **Atajo «⏱ Marca rápida» en el icono:** mantén pulsado el icono de la app y elige «Marca rápida». Tras el PIN o la huella, se guarda la hora de ese instante y el GPS en el **último expediente** y se abre su historial.
+- **Aviso de entradas atascadas:** si algo lleva más de 3 horas sin subirse, sale un aviso naranja en la lista de expedientes (con el expediente) y en el propio expediente, con el motivo: error al subir, vídeo esperando al Wi-Fi, marca sin completar, nota de voz sin terminar, sin conexión… Siguen guardadas en el móvil: no cierres sesión hasta que suban.
+- Las marcas rápidas sin completar ya **no se sueltan** al volver a abrir la app (solo suben al completarlas o con «Subir así»). «Subir así» pone la hora con segundos: «Marca rápida (12:44:05).».
