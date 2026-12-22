@@ -838,16 +838,20 @@ await prueba('copiar el resumen del día: solo lo elegido', () => {
 await prueba('ruta del día en Google Maps (para verla o mandarla en el resumen)', () => {
   const e = (H, GPS, x = {}) => ({ FECHA: '22/12/2026', HORA: H, LUGAR: '', TEXTO: 't' + H, FOTOS: [], ...(GPS ? { GPS } : {}), ...x });
   const d = [e('07:40', '42.240000, -8.720000', { TRAYECTO: 'salida' }), e('08:00', '42.300000, -8.700000'), e('08:30', '42.300100, -8.700100'), e('09:00', '42.350000, -8.650000'), e('09:30', ''), e('14:00', '42.240000, -8.720000', { TRAYECTO: 'llegada' })];
-  const r = L.enlaceRutaDia(d, '22/12/2026');
+  const r = L.enlaceRutaDia(d, '22/12/2026', { despacho: true });
   assert.equal(r.puntos, 4); // el de las 08:30 está a pocos metros del anterior y el de las 09:30 no tiene GPS
   assert.equal(decodeURIComponent(r.url), 'https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=42.24,-8.72&destination=42.24,-8.72&waypoints=42.3,-8.7|42.35,-8.65');
-  assert.equal(L.enlaceRutaDia(d, '22/12/2026', { despacho: false }).puntos, 2);
+  assert.equal(L.enlaceRutaDia(d, '22/12/2026').puntos, 2); // por defecto, sin el despacho
+  assert.ok(!decodeURIComponent(L.enlaceRutaDia(d, '22/12/2026').url).includes('42.24,-8.72'));
+  // una entrada hecha en el despacho (sin ser salida/llegada) tampoco entra
+  const d2 = [e('07:30', '42.240100, -8.720200', { TEXTO: 'Se inicia servicio.' }), ...d];
+  assert.equal(L.enlaceRutaDia(d2, '22/12/2026').puntos, 2);
   const muchos = Array.from({ length: 25 }, (_, i) => e(`${String(8 + Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`, `${(42 + i * 0.01).toFixed(6)}, -8.700000`));
   const rm = L.enlaceRutaDia(muchos, '22/12/2026');
   assert.deepEqual([rm.puntos, rm.total], [10, 25]);
   assert.equal(L.enlaceRutaDia([e('08:00', '42.1, -8.7')], '22/12/2026'), null);
   const txt = L.textoResumenDia(d, '22/12/2026', { ruta: true, despacho: true }, { numero: '0440' });
-  assert.ok(/\nRuta \(4 puntos\): https:\/\/www\.google\.com\/maps\/dir\//.test(txt), txt);
+  assert.ok(/\nRuta \(2 puntos\): https:\/\/www\.google\.com\/maps\/dir\//.test(txt), txt);
 });
 
 console.log(`\n${ok} pruebas superadas.`);

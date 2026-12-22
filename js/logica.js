@@ -1317,7 +1317,7 @@ export function textoResumenDia(entradas, fecha, opciones = {}, exp = {}) {
     if (filas.length) { if (lin.length) lin.push(''); lin.push(...filas); }
   }
   if (o.ruta) {
-    const r = enlaceRutaDia(limpias, fecha, { despacho: o.despacho });
+    const r = enlaceRutaDia(limpias, fecha);
     if (r) { lin.push('', `Ruta (${r.puntos} ${r.puntos === 1 ? 'punto' : 'puntos'}${r.total > r.puntos ? ' de ' + r.total : ''}): ${r.url}`); }
   }
   return lin.join('\n');
@@ -1328,17 +1328,22 @@ export function textoResumenDia(entradas, fecha, opciones = {}, exp = {}) {
  * Google admite pocas paradas en un enlace: si hay más de MAX, se cogen el primero, el último y repartidos entre medias.
  * Devuelve { url, puntos, total } o null (menos de 2 puntos distintos).
  */
-export function enlaceRutaDia(entradas, fecha, { despacho = true, max = 10 } = {}) {
+export function enlaceRutaDia(entradas, fecha, { despacho = false, max = 10 } = {}) {
   const pts = [];
+  const gps = (e) => { const m = limpiaTexto(e?.GPS).match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/); return m ? [Number(m[1]), Number(m[2])] : null; };
+  const cerca = (u, p, m = 1) => Math.abs(u[0] - p[0]) < 0.00045 * m && Math.abs(u[1] - p[1]) < 0.0006 * m;
+  // sitios del despacho: los GPS de las salidas y llegadas (de este día o de cualquier otro)
+  const despachos = despacho ? [] : sinAnuladas(entradas).filter((e) => tipoTrayecto(e)).map(gps).filter(Boolean);
   const delDia = sinAnuladas(entradas).filter((e) => limpiaTexto(e?.FECHA) === fecha).sort((a, b) => ordenEntrada(a).localeCompare(ordenEntrada(b)));
   for (const e of delDia) {
     if (!despacho && tipoTrayecto(e)) continue;
-    const m = limpiaTexto(e.GPS).match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
-    if (!m) continue;
-    const p = [Number(m[1]), Number(m[2])];
+    const p = gps(e);
+    if (!p) continue;
+    // sin despacho: tampoco otras entradas hechas en el despacho (~150 m), p. ej. «Se inicia servicio» antes de salir
+    if (despachos.some((d) => cerca(d, p, 3))) continue;
     const u = pts[pts.length - 1];
     // el mismo sitio que el punto anterior (menos de ~50 m): no se repite
-    if (u && Math.abs(u[0] - p[0]) < 0.00045 && Math.abs(u[1] - p[1]) < 0.0006) continue;
+    if (u && cerca(u, p)) continue;
     pts.push(p);
   }
   if (pts.length < 2) return null;

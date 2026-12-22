@@ -1,6 +1,6 @@
 // Service worker: guarda una copia de la APP (no de los datos) para que abra sin cobertura.
 // Con conexión siempre usa la versión más nueva publicada; sin conexión, la copia guardada.
-const VERSION = 'app-v1.4.1';
+const VERSION = 'app-v1.4.2';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest', 'css/estilo.css',
   'js/app.js', 'js/config.js', 'js/almacen.js', 'js/auth.js', 'js/graph.js',
