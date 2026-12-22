@@ -9,7 +9,7 @@ import {
   leerFichaBytes, añadirAlHistorialBytes, comprobarFicha, yaEsta, estaDescartada, limpiaTexto as L_limpia,
   anexarRegistro, lineaRegistro, nombreRegistro, esNombreFicha,
   CARPETA_FOTOS_MOVIL, CARPETA_AUDIOS, CARPETA_VIDEOS, nombreAlternativoAudio, fechaES, horaSegES, rutaRelativaLimpia,
-  cambiarVehiculosBytes, buscarVehiculo, claveMatricula,
+  cambiarVehiculosBytes, buscarVehiculo, claveMatricula, objetivoDeAnulacion,
 } from './logica.js';
 
 const MAX_INTENTOS = 6;
@@ -180,7 +180,8 @@ export function crearOperaciones(graph, { ordenador, usuario }, opciones = {}) {
     if (p.fase !== 'registro' && !sinIdentificar) {
       const { obj } = await leerFicha(p.driveId, p.fichaId);
       const borrador = { ...p.entrada, FOTOS: p.fotos.filter((f) => f.ruta).map((f) => ({ ruta: f.ruta })), VIDEOS: (p.videos || []).filter((v) => v.ruta).map((v) => ({ ruta: v.ruta })), ...(p.audio?.ruta ? { AUDIO: p.audio.ruta } : {}) };
-      if (estaDescartada(borrador, obj.valores._DESCARTADAS)) { p.descartada = true; p.añadida = 0; p.fase = 'registro'; await guardarProgreso(p); }
+      // Descartada en el PC; o es una anulación de una entrada que el PC ya quitó (no hace falta subirla)
+      if (estaDescartada(borrador, obj.valores._DESCARTADAS) || (borrador.ANULA && estaDescartada(objetivoDeAnulacion(borrador.ANULA), obj.valores._DESCARTADAS))) { p.descartada = true; p.añadida = 0; p.fase = 'registro'; await guardarProgreso(p); }
       else if (yaEsta(borrador, obj.valores.HISTORIAL)) { p.añadida = 0; p.fase = 'registro'; await guardarProgreso(p); }
       if (obj.valores.EXP_NUMERO) p.expNumero = String(obj.valores.EXP_NUMERO).trim();
     }

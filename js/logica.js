@@ -1250,3 +1250,10 @@ export function mesesConEntradas(entradas) {
   const ms = new Set((entradas || []).map((e) => limpiaTexto(e?.FECHA)).filter(esFechaES).map((f) => f.slice(3)));
   return [...ms].sort((a, b) => numFecha('01/' + b) - numFecha('01/' + a));
 }
+
+/** La entrada a la que apunta una anulación, para compararla con _DESCARTADAS (FECHA, HORA, principio del TEXTO y AUDIO). */
+export function objetivoDeAnulacion(a) {
+  const clave = limpiaTexto(a?.CLAVE);
+  return { FECHA: limpiaTexto(a?.FECHA), HORA: limpiaTexto(a?.HORA), TEXTO: limpiaTexto(a?.TEXTO).replace(/…$/, ''),
+    AUDIO: clave.startsWith('AUDIO\u0001') ? clave.slice(6) : '' };
+}

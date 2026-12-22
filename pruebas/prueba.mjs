@@ -805,4 +805,20 @@ await prueba('anular entradas (sin borrar) y resumen del mes', () => {
   assert.deepEqual(L.mesesConEntradas(mes), ['12/2026', '11/2026']);
 });
 
+await prueba('anulaciones quitadas en el PC: _DESCARTADAS["HISTORIAL"] con la clave del PC', () => {
+  const nota = { FECHA: '04/12/2026', HORA: '13:06', LUGAR: '', TEXTO: '', FOTOS: [], AUDIO: 'Audios/Nota 2026-12-04 13-06-45.m4a', AUDIO_ESTADO: 'pendiente' };
+  const larga = { FECHA: '04/12/2026', HORA: '13:31', LUGAR: '', TEXTO: 'Sale del portal con una mochila negra y se dirige andando hacia la parada del autobús de la avenida (inventado).', FOTOS: [] };
+  const aNota = L.datosAnulacion(nota, 'Duplicada'), aLarga = L.datosAnulacion(larga, 'Duplicada');
+  const anulNota = { FECHA: '05/12/2026', HORA: '09:00', LUGAR: '', TEXTO: L.textoAnulacion(aNota), FOTOS: [], ANULA: aNota };
+  const anulLarga = { FECHA: '05/12/2026', HORA: '09:01', LUGAR: '', TEXTO: L.textoAnulacion(aLarga), FOTOS: [], ANULA: aLarga };
+  // Como las apunta el PC: JSON de ["h", fecha, hora, 60 primeros caracteres (espacios normalizados)] (+ audio)
+  const pc = (e) => JSON.stringify(['h', e.FECHA, e.HORA, e.TEXTO.replace(/\s+/g, ' ').trim().slice(0, 60), ...(e.AUDIO ? [e.AUDIO] : [])]);
+  const desc = { HISTORIAL: [pc(nota), pc(larga), pc(anulNota), pc(anulLarga)] };
+  for (const e of [nota, larga, anulNota, anulLarga]) assert.ok(L.estaDescartada(e, desc), e.TEXTO || e.AUDIO);
+  // y una anulación aún pendiente cuya entrada ya quitó el PC tampoco se sube
+  assert.ok(L.estaDescartada(L.objetivoDeAnulacion(aNota), { HISTORIAL: [pc(nota)] }));
+  assert.ok(L.estaDescartada(L.objetivoDeAnulacion(aLarga), { HISTORIAL: [pc(larga)] }));
+  assert.ok(!L.estaDescartada(L.objetivoDeAnulacion(aLarga), { HISTORIAL: [pc(nota)] }));
+});
+
 console.log(`\n${ok} pruebas superadas.`);
