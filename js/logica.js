@@ -1257,3 +1257,63 @@ export function objetivoDeAnulacion(a) {
   return { FECHA: limpiaTexto(a?.FECHA), HORA: limpiaTexto(a?.HORA), TEXTO: limpiaTexto(a?.TEXTO).replace(/…$/, ''),
     AUDIO: clave.startsWith('AUDIO\u0001') ? clave.slice(6) : '' };
 }
+
+// ---------- Copiar el resumen de un día en texto (desde 1.32) ----------
+// El detective elige qué se incluye; por defecto, sin salidas/llegadas al despacho, sin pausas, sin GPS ni nombre.
+export const OPCIONES_COPIA = [
+  ['cabecera', 'Expediente y fecha', true],
+  ['nombre', 'Nombre del investigado', false],
+  ['servicio', 'Horas de servicio', true],
+  ['km', 'Km facturables', true],
+  ['entradas', 'Lista de entradas (hora y texto)', true],
+  ['lugar', 'Lugar de cada entrada', true],
+  ['gps', 'Coordenadas GPS', false],
+  ['inicioFin', 'Inicio y fin de servicio en la lista', false],
+  ['despacho', 'Salidas y llegadas al despacho', false],
+  ['pausas', 'Pausas de km', false],
+  ['fotos', 'Número de fotos y sus pies', false],
+  ['notas', 'Indicar las notas de voz', true],
+];
+export const opcionesCopiaPorDefecto = () => Object.fromEntries(OPCIONES_COPIA.map(([k, , v]) => [k, v]));
+
+/** Texto del día `fecha` para pegar en un correo o un mensaje. `exp` = { numero, investigado }. */
+export function textoResumenDia(entradas, fecha, opciones = {}, exp = {}) {
+  const o = { ...opcionesCopiaPorDefecto(), ...opciones };
+  const limpias = sinAnuladas(entradas);
+  const rd = resumenDia(limpias, fecha);
+  const delDia = limpias.filter((e) => limpiaTexto(e?.FECHA) === fecha).sort((a, b) => ordenEntrada(a).localeCompare(ordenEntrada(b)));
+  const lin = [];
+  if (o.cabecera) {
+    const [d, m, a] = fecha.split('/').map(Number);
+    const dia = esFechaES(fecha) ? new Date(a, m - 1, d).toLocaleDateString('es-ES', { weekday: 'long' }) : '';
+    lin.push([exp.numero ? `Exp. ${exp.numero}` : '', o.nombre && exp.investigado ? exp.investigado : '', `${fecha}${dia ? ' (' + dia + ')' : ''}`].filter(Boolean).join(' · '));
+  }
+  if (rd && o.servicio && rd.tramos.length) lin.push(`Servicio: ${rd.tramos.map(([x, y]) => `${x}–${y}`).join(', ')} (${duracionHM(rd.minutos)})` + (rd.abiertoDesde ? ` · en curso desde las ${rd.abiertoDesde}` : ''));
+  else if (rd && o.servicio && rd.abiertoDesde) lin.push(`Servicio: en curso desde las ${rd.abiertoDesde}`);
+  if (rd && o.km && rd.kmFacturables != null) lin.push(`Km facturables: ${formatoKM(rd.kmFacturables)}` + (o.pausas && rd.kmPausas ? ` (descontados ${formatoKM(rd.kmPausas)} km en pausa)` : '') + (rd.viaje ? ` (viaje desde el ${rd.viaje.desde})` : ''));
+  if (o.entradas) {
+    const filas = [];
+    for (const e of delDia) {
+      const tr = tipoTrayecto(e), pa = tipoPausa(e);
+      if (tr && !o.despacho) continue;
+      if (pa && !o.pausas) continue;
+      if (!tr && !pa && (esInicioServicio(e.TEXTO) || esFinServicio(e.TEXTO)) && !o.inicioFin) continue;
+      let t = limpiaTexto(e.TEXTO).replace(/\s+/g, ' ').trim();
+      if (!t && e.AUDIO) t = o.notas ? '(nota de voz)' : '';
+      else if (t && e.AUDIO && o.notas) t += ' (nota de voz)';
+      const extra = [];
+      if (o.lugar && limpiaTexto(e.LUGAR).trim()) extra.push(limpiaTexto(e.LUGAR).trim());
+      if (o.gps && limpiaTexto(e.GPS).trim()) extra.push('GPS ' + limpiaTexto(e.GPS).trim());
+      if (o.km && (tr || pa || esInicioServicio(e.TEXTO) || esFinServicio(e.TEXTO)) && limpiaTexto(e.KM)) extra.push(formatoKM(e.KM) + ' km');
+      const fotos = Array.isArray(e.FOTOS) ? e.FOTOS : [];
+      if (o.fotos && fotos.length) {
+        const pies = fotos.map((f) => limpiaTexto(f?.pie).trim()).filter(Boolean);
+        extra.push(`${fotos.length} ${fotos.length === 1 ? 'foto' : 'fotos'}` + (pies.length ? ': ' + pies.join('; ') : ''));
+      }
+      if (!t && !extra.length) continue;
+      filas.push(`${limpiaTexto(e.HORA)} · ${t || '—'}` + (extra.length ? ` — ${extra.join(' · ')}` : ''));
+    }
+    if (filas.length) { if (lin.length) lin.push(''); lin.push(...filas); }
+  }
+  return lin.join('\n');
+}

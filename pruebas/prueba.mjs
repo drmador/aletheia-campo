@@ -821,4 +821,18 @@ await prueba('anulaciones quitadas en el PC: _DESCARTADAS["HISTORIAL"] con la cl
   assert.ok(!L.estaDescartada(L.objetivoDeAnulacion(aLarga), { HISTORIAL: [pc(nota)] }));
 });
 
+await prueba('copiar el resumen del día: solo lo elegido', () => {
+  const e = (H, T, K, x = {}) => ({ FECHA: '22/12/2026', HORA: H, LUGAR: 'Rúa Inventada 1, Vigo', TEXTO: T, FOTOS: [], ...(K ? { KM: K } : {}), ...x });
+  const d = [e('07:40', 'Salida del despacho.', '1000', { TRAYECTO: 'salida' }), e('08:00', 'Se inicia servicio.', '1010'),
+    e('09:15', 'Sale del portal (inventado).', '', { GPS: '42.1, -8.7', FOTOS: [{ ruta: 'a.jpg', pie: 'Portal' }] }), e('10:00', '', '', { AUDIO: 'Audios/n.m4a' }),
+    e('13:00', 'Finaliza servicio.', '1060'), e('14:00', 'Llegada al despacho.', '1080', { TRAYECTO: 'llegada' })];
+  const exp = { numero: '0440', investigado: 'Ana Ejemplo' };
+  assert.equal(L.textoResumenDia(d, '22/12/2026', {}, exp),
+    'Exp. 0440 · 22/12/2026 (martes)\nServicio: 08:00–13:00 (5 h 00 min)\nKm facturables: 80\n\n09:15 · Sale del portal (inventado). — Rúa Inventada 1, Vigo\n10:00 · (nota de voz) — Rúa Inventada 1, Vigo');
+  const todo = L.textoResumenDia(d, '22/12/2026', { despacho: true, inicioFin: true, gps: true, fotos: true, nombre: true }, exp);
+  assert.ok(todo.includes('Ana Ejemplo') && todo.includes('07:40 · Salida del despacho.') && todo.includes('GPS 42.1, -8.7') && todo.includes('1 foto: Portal'));
+  const poco = L.textoResumenDia(d, '22/12/2026', { cabecera: false, km: false, lugar: false }, exp);
+  assert.equal(poco, 'Servicio: 08:00–13:00 (5 h 00 min)\n\n09:15 · Sale del portal (inventado).\n10:00 · (nota de voz)');
+});
+
 console.log(`\n${ok} pruebas superadas.`);

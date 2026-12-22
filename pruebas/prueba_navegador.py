@@ -132,10 +132,11 @@ errores = []
 with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
     ctx = nav.new_context(viewport={'width': 400, 'height': 820}, device_scale_factor=2, geolocation={'latitude': 42.2406, 'longitude': -8.7207},
-                          permissions=['geolocation', 'microphone'], locale='es-ES', service_workers='block', bypass_csp=True)
+                          permissions=['geolocation', 'microphone', 'clipboard-read', 'clipboard-write'], locale='es-ES', service_workers='block', bypass_csp=True)
     pag = ctx.new_page()
     pag.on('pageerror', lambda e: errores.append(str(e)))
-    pag.on('console', lambda m: m.type == 'error' and '404 (Not Found)' not in m.text and '409 (Conflict)' not in m.text and errores.append(m.text))
+    sin_red = {'ahora': False}  # cuando la prueba corta la red a propósito, los «ERR_FAILED» son esperados
+    pag.on('console', lambda m: m.type == 'error' and '404 (Not Found)' not in m.text and '409 (Conflict)' not in m.text and not (sin_red['ahora'] and 'ERR_FAILED' in m.text) and errores.append(m.text))
     def config_js(r):
         txt = open(os.path.join(RAIZ, 'js/config.js')).read().replace('PEGAR_AQUI_EL_ID_DE_CLIENTE', '00000000-0000-0000-0000-000000000000')
         r.fulfill(content_type='text/javascript', headers={'Cache-Control': 'no-store'}, body=re.sub(r"CUENTA_ID: '[^']*',", f"CUENTA_ID: '{CUENTA_PRUEBA}',", txt))
@@ -794,6 +795,25 @@ with sync_playwright() as pw:
     assert pag.locator('article.entrada:visible').count() == total_ent
     print('Historial por días:', dia1, dia2)
 
+    # --- 📋 Copiar el resumen del día, eligiendo qué se incluye ---
+    pag.get_by_label('Copiar resumen del día').click()
+    pag.locator('.vista-copia').wait_for()
+    t = pag.locator('.vista-copia').input_value()
+    assert t.startswith('Exp. 0440 · ') and 'Salida del despacho' not in t and 'Ana Ejemplo' not in t, t
+    pag.locator('.opciones-copia label', has_text='Salidas y llegadas al despacho').locator('input').check()
+    pag.locator('.opciones-copia label', has_text='Nombre del investigado').locator('input').check()
+    t2 = pag.locator('.vista-copia').input_value()
+    assert 'Ana Ejemplo' in t2 and len(t2) >= len(t), t2
+    foto('34g-copiar-resumen.png')
+    pag.locator('.opciones-copia label', has_text='Nombre del investigado').locator('input').uncheck()
+    pag.locator('.dialogo').get_by_role('button', name='Copiar').click()
+    pag.wait_for_selector('.capa-dialogo', state='detached')
+    assert 'Exp. 0440' in pag.evaluate('navigator.clipboard.readText()')
+    # recuerda las casillas
+    pag.get_by_label('Copiar resumen del día').click()
+    assert pag.locator('.opciones-copia label', has_text='Salidas y llegadas al despacho').locator('input').is_checked()
+    pag.locator('.dialogo').get_by_role('button', name='Cerrar').click()
+
     # --- Pausa de km: «⏸ Pausar km» y «▶ Reanudar km» con los km; lo de en medio no se factura ---
     pag.get_by_text('🏢 Salida del despacho').click()
     pag.locator('input.km').fill('4990')
@@ -905,6 +925,30 @@ with sync_playwright() as pw:
     pag.get_by_text('⭐ Activos').wait_for()
     assert '0441' in pag.locator('.lista li').nth(1).inner_text(), pag.locator('.lista li').nth(1).inner_text()
     foto('36b-activos.png')
+    # --- ⭐ listos sin cobertura: se guardan la ficha y las miniaturas de sus fotos ---
+    pag.locator('.lista li', has_text='0440').get_by_role('button', name='Marcar como activo').click()
+    pag.locator('.estado-preparado', has_text='2 de 2 ⭐ listos sin cobertura').wait_for(timeout=30000)
+    minis = pag.evaluate('''() => new Promise((ok) => { const r = indexedDB.open('aletheia-campo'); r.onsuccess = () => { const q = r.result.transaction('cache').objectStore('cache').getAllKeys(); q.onsuccess = () => ok(q.result.filter((k) => String(k).startsWith('mini:'))); }; })''')
+    assert len(minis) >= 3, minis
+    foto('36c-listos-sin-cobertura.png')
+    # sin red (y sin las miniaturas en memoria): las fotos del ⭐ salen de lo guardado en el móvil
+    sin_red['ahora'] = True
+    ctx.route('https://miniatura.example/**', lambda r: r.abort())
+    pag.reload()
+    for d in '1357': pag.locator('.capa-bloqueo .teclado button', has_text=d).click()
+    pag.locator('.capa-bloqueo .teclado button', has_text='✓').click()
+    ctx.route('**/v1.0/**', lambda r: r.abort())
+    pag.locator('.lista li', has_text='0440').first.click()
+    pag.get_by_role('tab', name='Datos').click()
+    pag.wait_for_function("[...document.querySelectorAll('.mini img')].some((i) => i.src.startsWith('blob:') && i.naturalWidth > 0)", timeout=15000)
+    ctx.unroute('**/v1.0/**'); ctx.unroute('https://miniatura.example/**')
+    pag.wait_for_timeout(500); sin_red['ahora'] = False
+    ctx.route('https://miniatura.example/**', lambda r: r.fulfill(body=PNG, content_type='image/png'))
+    pag.get_by_label('Atrás').click()
+    pag.get_by_text('↩ Último:').wait_for()
+    # al quitar la ⭐ se borran sus miniaturas del móvil
+    pag.locator('.lista li', has_text='0441').get_by_role('button', name='Quitar de activos').click()
+    pag.locator('.estado-preparado', has_text='de 1 ⭐').wait_for(timeout=10000)
 
     # --- Mi día ---
     pag.get_by_label('Mi día').click()

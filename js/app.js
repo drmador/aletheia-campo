@@ -10,7 +10,7 @@ import * as L from './logica.js';
 import * as B from './bloqueo.js';
 import { h, vistaDatos, vistaVehiculos, vistaPropiedades, minimizar, CLAVES_FOTOS, NOMBRES_CAMPOS, lugarConMapa, linkMapa, PLANTILLA_VEHICULO } from './vistas.js';
 
-const VERSION_APP = '1.31.1';
+const VERSION_APP = '1.32.0';
 const app = document.getElementById('app');
 const graph = crearGraph({ token: auth.token });
 
@@ -197,13 +197,20 @@ function rejillaFotos(carpeta, fotos) {
     const clave = carpeta.id + '|' + rel;
     const poner = (url) => { caja.textContent = ''; caja.append(h('img', { src: url, alt: pie || rel, loading: 'lazy' })); };
     if (urlsMini.has(clave)) poner(urlsMini.get(clave));
-    else if (!enLinea()) caja.textContent = 'Sin conexión';
-    else pedirMini(async () => {
-      const it = await graph.itemPorRuta(carpeta.driveId, carpeta.id, rel);
-      if (!it) { caja.textContent = 'No encontrada: ' + rel; return; }
-      const url = await graph.miniatura(carpeta.driveId, it.id);
-      if (url) { urlsMini.set(clave, url); poner(url); } else caja.textContent = it.name;
-    });
+    else (async () => {
+      // Primero la miniatura guardada en el móvil (expedientes ⭐): funciona sin cobertura o con «señal sin datos»
+      const g = await cache.get('mini:' + clave).catch(() => null);
+      if (g?.blob) { const u = URL.createObjectURL(g.blob); urlsMini.set(clave, u); poner(u); return; }
+      if (!enLinea()) { caja.textContent = 'Sin conexión'; return; }
+      pedirMini(async () => {
+        try {
+          const it = await graph.itemPorRuta(carpeta.driveId, carpeta.id, rel);
+          if (!it) { caja.textContent = 'No encontrada: ' + rel; return; }
+          const url = await graph.miniatura(carpeta.driveId, it.id);
+          if (url) { urlsMini.set(clave, url); poner(url); } else caja.textContent = it.name;
+        } catch { caja.textContent = 'Sin conexión'; }
+      });
+    })();
     caja.addEventListener('click', () => {
       if (L.esRutaWindows(ruta)) return;
       if (!enLinea()) { if (urlsMini.has(clave)) verFoto(urlsMini.get(clave), pie); return; }
@@ -347,6 +354,7 @@ async function trasDesbloquear() {
   navigator.storage?.persist?.().catch(() => {}); // que Android no borre las entradas pendientes
   comprobarVersion(true);
   limpiarFichasViejas().catch(() => {});
+  setTimeout(() => prepararSinCobertura().catch(() => {}), 4000); // los ⭐, si hay Wi-Fi
   // Notas de voz que se quedaron «en edición» (p. ej. Android cerró la app en la cámara): ya se pueden subir
   // (las marcas rápidas sin completar siguen esperando: solo suben al completarlas o con «Subir así»)
   for (const p of await pendientes.todos()) if (p.esperando && !p.marca) await pendientes.guardar({ ...p, esperando: false });
@@ -523,7 +531,28 @@ vistas.directorio = async () => {
     '↩ Último: ', h('strong', {}, ultimo.numero), ' · ', ultimo.investigado || ultimo.edp || ultimo.name));
   const lista = h('ul', { class: 'lista' });
   const avisoAtasco = h('div');
-  main.append(avisoAtasco, avisosServicio, buscar, lista);
+  // Expedientes activos (⭐) y su estado de «listos sin cobertura»
+  let fijados = new Set((await kv.get('fijados')) || []);
+  const estadoPrep = h('div', { class: 'estado-preparado' });
+  const pintarPreparado = async () => {
+    if (!fijados.size) return estadoPrep.replaceChildren();
+    const info = await kv.get('preparado') || {};
+    const listos = [...fijados].filter((id) => info[id]);
+    const ult = Math.max(0, ...listos.map((id) => info[id].cuando || 0));
+    estadoPrep.replaceChildren(
+      h('span', {}, preparando ? '📥 Preparando los ⭐ para usarlos sin cobertura…'
+        : listos.length ? `📥 ${listos.length} de ${fijados.size} ⭐ listos sin cobertura (${listos.reduce((t, id) => t + (info[id].fotos || 0), 0)} fotos) · ${new Date(ult).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+        : '📥 Los ⭐ se preparan para usarlos sin cobertura cuando haya Wi-Fi.'),
+      preparando ? null : h('button', { class: 'enlace', type: 'button', onclick: async () => {
+        if (!enLinea()) return estado(main, 'Sin conexión.', 'aviso');
+        if (!(await hayWifi()) && !confirm('No hay Wi-Fi. ¿Preparar ahora con datos móviles? Se descargan las fotos (en pequeño) de los ⭐.')) return;
+        prepararSinCobertura({ forzar: true }).then(pintarPreparado).catch((e) => estado(main, 'No se pudo preparar: ' + e.message, 'error'));
+        setTimeout(pintarPreparado, 100);
+      } }, ' Preparar ahora'));
+  };
+  main.append(avisoAtasco, avisosServicio, buscar, estadoPrep, lista);
+  pintarPreparado();
+  prepararSinCobertura().then(pintarPreparado).catch(() => {});
   atascadas().then((l) => {
     const c = cajaAtascadas(l, { conExpediente: true });
     avisoAtasco.replaceChildren(...(c ? [c, h('div', { class: 'botones' }, h('button', { class: 'boton sec', type: 'button', onclick: () => { sincronizar(); estado(main, enLinea() ? 'Reintentando…' : 'Sin conexión: se subirán solas cuando vuelva la cobertura.', 'aviso'); } }, 'Reintentar ahora'),
@@ -539,7 +568,6 @@ vistas.directorio = async () => {
   buscar.value = sessionStorage.getItem('busqueda') || '';
 
   // Expedientes activos (⭐): salen arriba. Se guarda solo en este móvil.
-  let fijados = new Set((await kv.get('fijados')) || []);
   const pintar = () => {
     sessionStorage.setItem('busqueda', buscar.value);
     const q = sinAcentos(buscar.value).trim().split(/\s+/).filter(Boolean);
@@ -551,7 +579,12 @@ vistas.directorio = async () => {
       h('span', { class: 'num' }, x.numero),
       h('div', { class: 'crece' }, h('div', {}, x.investigado || (x.edp ? '(sin nombre)' : x.name)), h('div', { class: 'sub' }, x.edp)),
       h('button', { class: 'estrella', type: 'button', 'aria-label': fijados.has(x.id) ? 'Quitar de activos' : 'Marcar como activo', title: fijados.has(x.id) ? 'Quitar de activos' : 'Marcar como activo',
-        onclick: (ev) => { ev.stopPropagation(); fijados.has(x.id) ? fijados.delete(x.id) : fijados.add(x.id); kv.set('fijados', [...fijados]); pintar(); } }, fijados.has(x.id) ? '⭐' : '☆'));
+        onclick: async (ev) => {
+          ev.stopPropagation();
+          if (fijados.has(x.id)) { fijados.delete(x.id); await quitarPreparado(x.id); } else fijados.add(x.id);
+          await kv.set('fijados', [...fijados]); pintar(); pintarPreparado();
+          if (fijados.has(x.id)) prepararSinCobertura().then(pintarPreparado).catch(() => {});
+        } }, fijados.has(x.id) ? '⭐' : '☆'));
     const arriba = filas.filter((x) => fijados.has(x.id)), resto = filas.filter((x) => !fijados.has(x.id));
     lista.replaceChildren(...(filas.length ? [
       ...(arriba.length ? [h('li', { class: 'cab-lista' }, '⭐ Activos'), ...arriba.map(fila), h('li', { class: 'cab-lista' }, 'Todos')] : []),
@@ -843,7 +876,8 @@ async function vistaHistorial(carpeta, valores, pintarDeNuevo = () => {}) {
     selDia.addEventListener('change', filtrar);
     caja.addEventListener('input', filtrar);
     out.push(h('div', { class: 'nav-dia historial-dia' }, btAnt, selDia, btSig,
-      h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Resumen del mes', title: 'Resumen del mes', onclick: () => ir('resumenMes', { carpeta, mes: (selDia.value || L.fechaES()).slice(3) }) }, '📊')),
+      h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Resumen del mes', title: 'Resumen del mes', onclick: () => ir('resumenMes', { carpeta, mes: (selDia.value || L.fechaES()).slice(3) }) }, '📊'),
+      h('button', { class: 'boton sec', type: 'button', 'aria-label': 'Copiar resumen del día', title: 'Copiar resumen del día', onclick: () => copiarResumen(carpeta, todasBrutas, selDia.value || (dias.includes(L.fechaES()) ? L.fechaES() : dias[0])) }, '📋')),
       resumenSel, h('div', { class: 'fila-buscar' }, caja, cuenta));
     setTimeout(filtrar, 0);
   }
@@ -1891,6 +1925,89 @@ function cajaAtascadas(lista, { conExpediente = false } = {}) {
     h('div', { class: 'sub' }, 'Siguen guardadas en el móvil: no se pierden. No cierres sesión hasta que suban.'));
 }
 
+// ---------------------------------------------------------------- expedientes ⭐ listos sin cobertura (desde 1.32)
+// Con Wi-Fi (o si se pide), se guarda en el móvil la ficha de cada ⭐ y las miniaturas de sus fotos
+// (investigado, vehículos, direcciones…; no las del historial). Se borra al quitar la ⭐ o al cerrar sesión.
+let preparando = false;
+const MAX_FOTOS_PREPARAR = 150;
+async function prepararSinCobertura({ forzar = false } = {}) {
+  if (preparando || !enLinea()) return;
+  const fijados = (await kv.get('fijados')) || [];
+  if (!fijados.length || (!forzar && !(await hayWifi()))) return;
+  const info = (await kv.get('preparado')) || {};
+  // Sin forzar, como mucho una vez cada 6 horas por expediente
+  const toca = fijados.filter((id) => forzar || !info[id] || Date.now() - info[id].cuando > 6 * 3600000);
+  if (!toca.length) return;
+  preparando = true;
+  try {
+    const ops = await obtenerOps();
+    const dir = (await cache.get('directorio'))?.lista || [];
+    for (const id of toca) {
+      const carpeta = dir.find((x) => x.id === id);
+      if (!carpeta) continue;
+      try {
+        const antes = await cache.get('ficha:' + id);
+        let fichaId = antes?.fichaId;
+        if (!fichaId) { const f = await ops.buscarFicha(carpeta.driveId, carpeta.id, carpeta.numero); if (!f) continue; fichaId = f.id; }
+        const leida = await ops.leerFicha(carpeta.driveId, fichaId);
+        const valores = minimizar(leida.obj.valores);
+        await cache.set('ficha:' + id, { obj: { ...leida.obj, valores }, fichaId, cuando: Date.now(), abierta: antes?.abierta || Date.now() });
+        let n = 0;
+        const fotos = L.recogerFotos(valores, CLAVES_FOTOS.filter((c) => c !== 'HISTORIAL'), NOMBRES_CAMPOS).slice(0, MAX_FOTOS_PREPARAR);
+        for (const f of fotos) {
+          if (L.esRutaWindows(f.ruta)) continue;
+          const rel = L.rutaRelativaLimpia(f.ruta);
+          const clave = 'mini:' + id + '|' + rel;
+          if (await cache.get(clave)) { n++; continue; }
+          try {
+            const it = await graph.itemPorRuta(carpeta.driveId, carpeta.id, rel);
+            const url = it && (await graph.miniatura(carpeta.driveId, it.id));
+            if (!url) continue;
+            const r = await fetch(url);
+            if (!r.ok) continue;
+            await cache.set(clave, { blob: await r.blob(), cuando: Date.now() });
+            n++;
+          } catch { /* una foto que falla no para las demás */ }
+        }
+        info[id] = { cuando: Date.now(), fotos: n };
+        await kv.set('preparado', info);
+      } catch (e) {
+        if (e instanceof auth.SesionCaducada) throw e;
+      }
+    }
+  } finally { preparando = false; }
+}
+async function quitarPreparado(id) {
+  for (const k of await cache.claves()) if (typeof k === 'string' && k.startsWith('mini:' + id + '|')) await cache.del(k);
+  const info = (await kv.get('preparado')) || {};
+  delete info[id];
+  await kv.set('preparado', info);
+}
+
+// ---------------------------------------------------------------- copiar el resumen de un día (desde 1.32)
+async function copiarResumen(carpeta, entradas, fecha) {
+  const guardadas = { ...L.opcionesCopiaPorDefecto(), ...((await kv.get('opcionesCopia')) || {}) };
+  const opciones = { ...guardadas };
+  const vista = h('textarea', { class: 'vista-copia', readonly: true, rows: 10 });
+  const pintarV = () => { vista.value = L.textoResumenDia(entradas, fecha, opciones, carpeta) || '(nada que copiar con estas opciones)'; };
+  const casillas = L.OPCIONES_COPIA.map(([k, texto]) => h('label', { class: 'opcion' },
+    h('input', { type: 'checkbox', checked: !!opciones[k], onchange: (ev) => { opciones[k] = ev.target.checked; kv.set('opcionesCopia', opciones); pintarV(); } }), ' ', texto));
+  const cerrar = () => capa.remove();
+  const capa = h('div', { class: 'capa-dialogo', role: 'dialog' }, h('div', { class: 'dialogo tarjeta' },
+    h('h3', {}, `📋 Copiar el resumen del ${fecha}`),
+    h('div', { class: 'opciones-copia' }, casillas),
+    vista,
+    h('p', { class: 'sub' }, 'Lleva datos de la investigación: tú decides dónde lo pegas. La app recuerda qué casillas marcas.'),
+    h('div', { class: 'botones' },
+      h('button', { class: 'boton', type: 'button', onclick: async () => {
+        try { await navigator.clipboard.writeText(vista.value); aviso('📋 Resumen copiado'); cerrar(); }
+        catch { vista.removeAttribute('readonly'); vista.select(); aviso('Mantén pulsado el texto y elige «Copiar»'); }
+      } }, 'Copiar'),
+      h('button', { class: 'boton sec', type: 'button', onclick: cerrar }, 'Cerrar'))));
+  pintarV();
+  document.body.append(capa);
+}
+
 // ---------------------------------------------------------------- marca rápida (desde 1.30)
 // Un toque: guarda la hora de ese instante y, en cuanto la tiene, la posición GPS. No se sube hasta que la completes
 // (o pulses «Subir así»), para poder escribir luego con calma qué pasó.
@@ -2270,7 +2387,7 @@ async function fichasGuardadas() {
 }
 async function idsAConservar() {
   const ultimo = await kv.get('ultimoExpediente');
-  return [ultimo?.id, ...(await pendientes.todos()).map((p) => p.carpetaId)].filter(Boolean);
+  return [ultimo?.id, ...((await kv.get('fijados')) || []), ...(await pendientes.todos()).map((p) => p.carpetaId)].filter(Boolean);
 }
 async function limpiarFichasViejas() {
   const viejas = L.fichasCaducadas(await fichasGuardadas(), { dias: DIAS_FICHAS, conservar: await idsAConservar() });

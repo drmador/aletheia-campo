@@ -275,3 +275,8 @@ La app enseña la ficha con los nombres, el orden y las secciones de tu `campos.
 - Las marcas rápidas sin completar ya **no se sueltan** al volver a abrir la app (solo suben al completarlas o con «Subir así»). «Subir así» pone la hora con segundos: «Marca rápida (12:44:05).».
 
 - **Atajos del icono (1.31.1):** «⏱ Marca rápida», «Nota de voz», «Nueva entrada» y **«Servicio»**. «Servicio» abre «Inicio de servicio» o, si ya hay uno abierto en el último expediente, «Fin de servicio» (así caben en los 4 atajos que enseña Android).
+
+## Novedades 1.32
+
+- **⭐ Listos sin cobertura:** los expedientes marcados con ⭐ se guardan en el móvil (ficha y miniaturas de las fotos del investigado, vehículos, direcciones…; no las del historial) cuando hay Wi-Fi, como mucho cada 6 horas. En la lista se ve «📥 N de N ⭐ listos sin cobertura» y el enlace «Preparar ahora» (pregunta si quieres usar datos móviles). Al quitar la ⭐ se borran sus fotos del móvil; al cerrar sesión, todo.
+- **📋 Copiar el resumen del día:** botón junto a 📊 en el historial (el día elegido o hoy). Marcas qué se copia —expediente y fecha, nombre, horas de servicio, km, entradas, lugar, GPS, inicio/fin, salidas y llegadas al despacho, pausas, fotos, notas de voz—, ves cómo queda y pulsas «Copiar». La app recuerda tus casillas. Por defecto no incluye el nombre, el GPS ni las salidas/llegadas al despacho.
